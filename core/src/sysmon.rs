@@ -90,6 +90,11 @@ fn memory() -> Option<(u64, u64)> {
 
 #[cfg(not(windows))]
 fn memory() -> Option<(u64, u64)> {
+    // para testar a interface: VILAUNCHER_FAKE_RAM="18.6,32" (GB usados, GB total)
+    if let Some((u, t)) = std::env::var("VILAUNCHER_FAKE_RAM").ok().and_then(|v| v.split_once(',').map(|(a, b)| (a.trim().parse::<f64>(), b.trim().parse::<f64>()))) {
+        let gb = |x: f64| (x * (1u64 << 30) as f64) as u64;
+        return Some((gb(u.ok()?), gb(t.ok()?)));
+    }
     let info = std::fs::read_to_string("/proc/meminfo").ok()?;
     let get = |k: &str| info.lines().find(|l| l.starts_with(k)).and_then(|l| l.split_whitespace().nth(1)).and_then(|n| n.parse::<u64>().ok()).map(|kb| kb * 1024);
     let total = get("MemTotal:")?;

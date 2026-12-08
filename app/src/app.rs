@@ -1906,7 +1906,8 @@ impl eframe::App for App {
         ui.scope_builder(UiBuilder::new().max_rect(content), |ui| {
             self.tabs(ui);
             ui.add_space(2.0);
-            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            // cada aba com a sua rolagem (senao uma aba abre rolada onde a outra parou)
+            egui::ScrollArea::vertical().id_salt(("aba", self.tab as u8)).auto_shrink([false, false]).show(ui, |ui| {
                 ui.set_width(ui.available_width() - 2.0); // alinha os cartoes com o botao JOGAR
                 match self.tab {
                     Tab::Play => self.tab_play(ui),
