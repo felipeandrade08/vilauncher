@@ -1,0 +1,308 @@
+//! Trabalhos em segundo plano (threads) para a janela nunca travar:
+//! verificacao, atualizacao/instalacao, correcoes e o jogo rodando.
+
+use std::path::PathBuf;
+use std::process::Child;
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime};
+
+use vilauncher_core::gpu::{Gpu, Vendor};
+use vilauncher_core::settings::{Channel, Settings};
+use vilauncher_core::backup::{self, Backup, Reason};
+use vilauncher_core::update::{self, Asset, Kind, Progress, Release, Source};
+use vilauncher_core::validate::{self, Check};
+use vilauncher_core::{Runtime, winutil};
+
+pub type Shared<T> = Arc<Mutex<T>>;
+
+pub fn shared<T>(v: T) -> Shared<T> {
+    Arc::new(Mutex::new(v))
+}
+
+fn spawn(ctx: &egui::Context, f: impl FnOnce() + Send + 'static) {
+    let ctx = ctx.clone();
+    std::thread::spawn(move || {
+        f();
+        ctx.request_repaint();
+    });
+}
+
+// ------------------------------------------------------------------ verificacao
+
+/// Roda `larp.exe <args>` sem janela e devolve a saida (com limite de tempo).
+pub fn larp_output(rt: &Runtime, args: &[&str], timeout: Duration) -> Option<String> {
+    use std::process::{Command, Stdio};
+    let mut cmd = Command::new(rt.larp_exe());
+    cmd.args(args).current_dir(&rt.root).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(winutil::CREATE_NO_WINDOW);
+    }
+    let child = cmd.spawn().ok()?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(child.wait_with_output());
+    });
+    let out = rx.recv_timeout(timeout).ok()?.ok()?;
+    let mut s = String::from_utf8_lossy(&out.stdout).into_owned();
+    s.push_str(&String::from_utf8_lossy(&out.stderr));
+    Some(s)
+}
+
+pub fn start_checks(ctx: &egui::Context, out: Shared<Option<Vec<Check>>>, busy: Shared<bool>, rt: Option<Runtime>, game: Option<PathBuf>, settings: Settings, gpus: Vec<Gpu>) {
+    *busy.lock().unwrap() = true;
+    spawn(ctx, move || {
+        let mut checks = validate::runtime_checks(rt.as_ref());
+        checks.extend(validate::game_checks(game.as_deref()));
+        checks.extend(validate::saves_checks(rt.as_ref()));
+        let valid_rt = rt.as_ref().filter(|r| r.larp_exe().is_file());
+        let nv = match (gpus.first().map(|g| g.vendor), valid_rt) {
+            (Some(Vendor::Nvidia), Some(r)) => larp_output(r, &["nv-profile"], Duration::from_secs(10)).and_then(|o| validate::parse_nv_profile(&o)),
+            _ => None,
+        };
+        let pref = valid_rt.and_then(|r| winutil::gpu_preference(&r.larp_exe()));
+        checks.extend(validate::gpu_checks(&gpus, &settings, nv, pref));
+        *out.lock().unwrap() = Some(checks);
+        *busy.lock().unwrap() = false;
+    });
+}
+
+// ------------------------------------------------------------------ atualizacao
+
+#[derive(Clone, Default)]
+pub enum Upd {
+    #[default]
+    Idle,
+    Checking,
+    UpToDate(Release),
+    Available(Release, Asset),
+    NotInstalled(Release, Asset),
+    Downloading(Release),
+    Installing(Release),
+    Done(Release),
+    Error(String),
+}
+
+pub struct Updater {
+    pub state: Shared<Upd>,
+    pub progress: Arc<Progress>,
+    /// De onde veio a ultima lista de releases.
+    pub source: Shared<Option<Source>>,
+    /// Mensagem extra mostrada durante o download (ex.: trocou para o espelho).
+    pub note: Shared<Option<String>>,
+}
+
+impl Default for Updater {
+    fn default() -> Self {
+        Self { state: shared(Upd::Idle), progress: Arc::new(Progress::default()), source: shared(None), note: shared(None) }
+    }
+}
+
+impl Updater {
+    pub fn get(&self) -> Upd {
+        self.state.lock().unwrap().clone()
+    }
+
+    pub fn busy(&self) -> bool {
+        matches!(self.get(), Upd::Checking | Upd::Downloading(_) | Upd::Installing(_))
+    }
+
+    /// Consulta as releases. Sem runtime instalado, procura o pacote FULL.
+    pub fn check(&self, ctx: &egui::Context, channel: Channel, rt: Option<Runtime>) {
+        let state = self.state.clone();
+        let source = self.source.clone();
+        *state.lock().unwrap() = Upd::Checking;
+        spawn(ctx, move || {
+            let installed = rt.as_ref().map(|r| r.larp_exe()).filter(|p| p.is_file());
+            let kind = if installed.is_some() { Kind::Update } else { Kind::Full };
+            let new = match update::fetch_releases() {
+                Err(e) => Upd::Error(e),
+                Ok((list, src)) => {
+                    *source.lock().unwrap() = Some(src);
+                    match update::pick(&list, channel, kind) {
+                        None => Upd::Error(format!("Nenhuma release do canal {} encontrada.", channel.label())),
+                        Some((rel, asset)) => match installed {
+                            None => Upd::NotInstalled(rel, asset),
+                            Some(exe) => {
+                                let hash = update::sha256_file(&exe).unwrap_or_default();
+                                if rel.mentions_hash(&hash) { Upd::UpToDate(rel) } else { Upd::Available(rel, asset) }
+                            }
+                        },
+                    }
+                }
+            };
+            *state.lock().unwrap() = new;
+        });
+    }
+
+    /// Baixa, confere o SHA-256 e instala em `target`.
+    /// `rt`: instalacao atual (para guardar os saves antes).
+    pub fn install(&self, ctx: &egui::Context, rel: Release, asset: Asset, target: PathBuf, rt: Option<Runtime>) {
+        let state = self.state.clone();
+        let progress = self.progress.clone();
+        let note = self.note.clone();
+        *note.lock().unwrap() = None;
+        progress.done.store(0, Ordering::Relaxed);
+        progress.total.store(asset.size, Ordering::Relaxed);
+        progress.cancel.store(false, Ordering::Relaxed);
+        *state.lock().unwrap() = Upd::Downloading(rel.clone());
+        spawn(ctx, move || {
+            let tmp = std::env::temp_dir().join(format!("vilauncher-{}", std::process::id()));
+            let _ = std::fs::create_dir_all(&tmp);
+            let zip = tmp.join(&asset.name);
+            let result = (|| -> Result<(), String> {
+                if let Err(first) = update::download(&asset.browser_download_url, &zip, &progress) {
+                    if progress.cancel.load(Ordering::Relaxed) {
+                        return Err(first);
+                    }
+                    // tenta o mesmo arquivo no espelho; a conferencia continua sendo a da release original
+                    let mirror = update::mirror_asset(&rel.tag_name, &asset.name)
+                        .filter(|m| m.browser_download_url != asset.browser_download_url)
+                        .ok_or(first.clone())?;
+                    *note.lock().unwrap() = Some("O download principal falhou; baixando do espelho Codeberg.".into());
+                    progress.done.store(0, Ordering::Relaxed);
+                    update::download(&mirror.browser_download_url, &zip, &progress).map_err(|e| format!("{first}\n\nEspelho: {e}"))?;
+                }
+                *state.lock().unwrap() = Upd::Installing(rel.clone());
+                if let Some(rt) = &rt {
+                    backup::create(rt, Reason::Update, true, &winutil::local_stamp())?;
+                }
+                update::verify(&rel, &asset, &zip)?;
+                update::install_zip(&zip, &target)?;
+                Ok(())
+            })();
+            let _ = std::fs::remove_dir_all(&tmp);
+            *state.lock().unwrap() = match result {
+                Ok(()) => Upd::Done(rel),
+                Err(e) => Upd::Error(e),
+            };
+        });
+    }
+}
+
+// ------------------------------------------------------------------ jogo rodando
+
+pub struct Game {
+    pub child: Shared<Option<Child>>,
+    pub exit: Shared<Option<Option<i32>>>,
+    pub started: Instant,
+    pub started_wall: SystemTime,
+    pub shaders_ready: bool,
+    pub last_poll: Instant,
+    pub launcher_log: PathBuf,
+}
+
+impl Game {
+    pub fn start(ctx: &egui::Context, child: Child, launcher_log: PathBuf) -> Self {
+        let child = shared(Some(child));
+        let exit: Shared<Option<Option<i32>>> = shared(None);
+        let (c2, e2, ctx2) = (child.clone(), exit.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            loop {
+                let status = {
+                    let mut g = c2.lock().unwrap();
+                    match g.as_mut() {
+                        Some(ch) => ch.try_wait(),
+                        None => break,
+                    }
+                };
+                match status {
+                    Ok(Some(st)) => {
+                        *e2.lock().unwrap() = Some(st.code());
+                        break;
+                    }
+                    Ok(None) => std::thread::sleep(Duration::from_millis(400)),
+                    Err(_) => {
+                        *e2.lock().unwrap() = Some(None);
+                        break;
+                    }
+                }
+            }
+            ctx2.request_repaint();
+        });
+        Self {
+            child,
+            exit,
+            started: Instant::now(),
+            started_wall: SystemTime::now(),
+            shaders_ready: false,
+            last_poll: Instant::now(),
+            launcher_log,
+        }
+    }
+
+    pub fn finished(&self) -> Option<Option<i32>> {
+        *self.exit.lock().unwrap()
+    }
+
+    pub fn kill(&self) {
+        if let Some(c) = self.child.lock().unwrap().as_mut() {
+            let _ = c.kill();
+        }
+    }
+
+    /// Um log so conta se foi escrito depois que este jogo abriu.
+    pub fn fresh(&self, path: &std::path::Path) -> bool {
+        std::fs::metadata(path).and_then(|m| m.modified()).is_ok_and(|t| t >= self.started_wall)
+    }
+}
+
+// ------------------------------------------------------------------ correcoes
+
+pub fn fix_nvidia(ctx: &egui::Context, rt: Runtime, mb: u32, result: Shared<Option<Result<String, String>>>) {
+    spawn(ctx, move || {
+        let r = winutil::run_elevated(&rt.larp_exe(), &format!("nv-profile --mb {mb}")).and_then(|code| {
+            let status = larp_output(&rt, &["nv-profile"], Duration::from_secs(10)).unwrap_or_default();
+            match validate::parse_nv_profile(&status) {
+                Some(Some(set)) => Ok(format!("Shader heap configurado em {set} MiB.")),
+                _ if code == 0 => Ok(format!("Shader heap de {mb} MiB aplicado.")),
+                _ => Err(format!("O larp.exe saiu com código {code}. {}", status.trim())),
+            }
+        });
+        *result.lock().unwrap() = Some(r);
+    });
+}
+
+pub fn zip_logs(ctx: &egui::Context, rt: Runtime, result: Shared<Option<Result<String, String>>>) {
+    spawn(ctx, move || {
+        let r = match larp_output(&rt, &["zip-logs"], Duration::from_secs(60)) {
+            Some(out) => {
+                let _ = std::fs::create_dir_all(rt.logs());
+                winutil::open_path(&rt.logs());
+                Ok(out.lines().last().unwrap_or("Logs exportados para a pasta logs.").to_string())
+            }
+            None => Err("O larp.exe não respondeu ao zip-logs.".into()),
+        };
+        *result.lock().unwrap() = Some(r);
+    });
+}
+
+// ------------------------------------------------------------------ backups
+
+pub fn backup_now(ctx: &egui::Context, rt: Runtime, result: Shared<Option<Result<String, String>>>) {
+    spawn(ctx, move || {
+        let r = match backup::create(&rt, Reason::Manual, false, &winutil::local_stamp()) {
+            Ok(Some(b)) => Ok(format!("Backup feito: {} arquivo(s).", b.files)),
+            Ok(None) => Err("Ainda não há saves para guardar. Eles aparecem depois que você salva no jogo.".into()),
+            Err(e) => Err(e),
+        };
+        *result.lock().unwrap() = Some(r);
+    });
+}
+
+pub fn restore(ctx: &egui::Context, rt: Runtime, b: Backup, result: Shared<Option<Result<String, String>>>) {
+    spawn(ctx, move || {
+        let r = backup::restore(&rt, &b, &winutil::local_stamp())
+            .map(|_| format!("Saves de {} restaurados. Os anteriores ficaram guardados como backup.", b.when));
+        *result.lock().unwrap() = Some(r);
+    });
+}
+
+pub fn make_shortcuts(ctx: &egui::Context, result: Shared<Option<Result<String, String>>>) {
+    spawn(ctx, move || {
+        let r = winutil::create_shortcuts().map(|_| "Atalhos criados na Área de Trabalho e no Menu Iniciar.".to_string());
+        *result.lock().unwrap() = Some(r);
+    });
+}

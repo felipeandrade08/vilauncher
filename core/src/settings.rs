@@ -1,0 +1,191 @@
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum Console {
+    #[default]
+    SeriesS,
+    SeriesX,
+}
+
+impl Console {
+    pub fn arg(self) -> &'static str {
+        match self {
+            Console::SeriesS => "series-s",
+            Console::SeriesX => "series-x",
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Console::SeriesS => "Series S",
+            Console::SeriesX => "Series X",
+        }
+    }
+    /// Recomendacao da documentacao: Series X so com 16 GB+ de VRAM.
+    pub fn recommended(vram_gb: u32) -> Self {
+        if vram_gb >= 16 { Console::SeriesX } else { Console::SeriesS }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum Input {
+    #[default]
+    KeyboardMouse,
+    Xbox,
+    PlayStation,
+}
+
+impl Input {
+    pub fn label(self) -> &'static str {
+        match self {
+            Input::KeyboardMouse => "Teclado + Mouse",
+            Input::Xbox => "Controle Xbox",
+            Input::PlayStation => "DualSense / DS4",
+        }
+    }
+    pub fn slug(self) -> &'static str {
+        match self {
+            Input::KeyboardMouse => "kbm",
+            Input::Xbox => "xbox",
+            Input::PlayStation => "ps",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum Channel {
+    #[default]
+    Nvidia,
+    Amd,
+}
+
+impl Channel {
+    pub fn label(self) -> &'static str {
+        match self {
+            Channel::Nvidia => "NVIDIA (Estável)",
+            Channel::Amd => "AMD Radeon",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub larp_root: Option<PathBuf>,
+    pub game_dir: Option<PathBuf>,
+    pub console: Option<Console>,
+    pub input: Input,
+    pub channel: Option<Channel>,
+    pub borderless: bool,
+    pub skip_intro: bool,
+    /// MB para `--stream-budget`; `None` = automatico do larp.
+    pub stream_budget: Option<u32>,
+    pub auto_update: bool,
+    /// Imagem de fundo escolhida pelo usuario (copiada para a pasta de configuracao).
+    pub background: Option<PathBuf>,
+    pub close_on_play: bool,
+    /// Copia os saves antes de cada jogo (so quando mudaram).
+    pub auto_backup: bool,
+    /// Usuario disse "agora nao" para os atalhos.
+    pub shortcut_dismissed: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            larp_root: None,
+            game_dir: None,
+            console: None,
+            input: Input::KeyboardMouse,
+            channel: None,
+            borderless: true,
+            skip_intro: true,
+            stream_budget: None,
+            auto_update: true,
+            background: None,
+            close_on_play: false,
+            auto_backup: true,
+            shortcut_dismissed: false,
+        }
+    }
+}
+
+impl Settings {
+    pub fn path(dir: &Path) -> PathBuf {
+        dir.join("config.json")
+    }
+
+    pub fn load(dir: &Path) -> Self {
+        std::fs::read_to_string(Self::path(dir))
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self, dir: &Path) -> std::io::Result<()> {
+        std::fs::create_dir_all(dir)?;
+        let tmp = dir.join("config.json.tmp");
+        std::fs::write(&tmp, serde_json::to_vec_pretty(self).unwrap_or_default())?;
+        std::fs::rename(tmp, Self::path(dir))
+    }
+}
+
+/// Le `game-dir.txt` (formato do configure.cmd: caminho na 1a linha, UTF-8).
+pub fn read_game_dir_txt(path: &Path) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let line = text.trim_start_matches('\u{feff}').lines().next()?.trim().trim_matches('"');
+    let line = line.trim_end_matches(['\\', '/']);
+    if line.is_empty() { None } else { Some(PathBuf::from(line)) }
+}
+
+/// Grava `game-dir.txt` igual ao configure.cmd (UTF-8 sem BOM, CRLF), para os
+/// .cmd originais do pacote continuarem funcionando.
+pub fn write_game_dir_txt(path: &Path, game_dir: &Path) -> std::io::Result<()> {
+    std::fs::write(path, format!("{}\r\n", game_dir.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn roundtrip_and_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(Settings::load(dir.path()), Settings::default());
+        let mut s = Settings::default();
+        s.console = Some(Console::SeriesX);
+        s.input = Input::PlayStation;
+        s.stream_budget = Some(2500);
+        s.save(dir.path()).unwrap();
+        assert_eq!(Settings::load(dir.path()), s);
+    }
+
+    #[test]
+    fn partial_json_keeps_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(Settings::path(dir.path()), r#"{"input":"xbox"}"#).unwrap();
+        let s = Settings::load(dir.path());
+        assert_eq!(s.input, Input::Xbox);
+        assert!(s.borderless && s.skip_intro && s.auto_update);
+    }
+
+    #[test]
+    fn game_dir_txt() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("game-dir.txt");
+        std::fs::write(&p, "\u{feff}\"D:\\Jogos\\GTA VI\\\"\r\n").unwrap();
+        assert_eq!(read_game_dir_txt(&p).unwrap(), PathBuf::from("D:\\Jogos\\GTA VI"));
+        write_game_dir_txt(&p, Path::new("E:\\Ação")).unwrap();
+        assert_eq!(read_game_dir_txt(&p).unwrap(), PathBuf::from("E:\\Ação"));
+    }
+
+    #[test]
+    fn recommended_console() {
+        assert_eq!(Console::recommended(8), Console::SeriesS);
+        assert_eq!(Console::recommended(12), Console::SeriesS);
+        assert_eq!(Console::recommended(16), Console::SeriesX);
+    }
+}
