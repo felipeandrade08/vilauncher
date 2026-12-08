@@ -67,24 +67,35 @@ pub struct LogTail {
     path: PathBuf,
     pos: u64,
     rest: String,
+    /// Comeco do arquivo da sessao anterior: se mudar, o LarpCity criou um log novo.
+    head: Vec<u8>,
+}
+
+fn file_head(path: &Path) -> Vec<u8> {
+    let mut buf = vec![0u8; 256];
+    let n = std::fs::File::open(path).and_then(|mut f| f.read(&mut buf)).unwrap_or(0);
+    buf.truncate(n);
+    buf
 }
 
 impl LogTail {
-    /// Comeca do fim do arquivo atual (o que ja estava la e de outra sessao),
-    /// ou do inicio se o LarpCity criar o arquivo de novo.
+    /// Comeca do fim do arquivo atual (o que ja estava la e de outra sessao).
+    /// Se o LarpCity criar um log novo (o comeco do arquivo muda), le do inicio.
     pub fn new(path: impl Into<PathBuf>) -> Self {
         let path = path.into();
         let pos = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-        Self { path, pos, rest: String::new() }
+        let head = file_head(&path);
+        Self { path, pos, rest: String::new(), head }
     }
 
     pub fn read(&mut self) -> Vec<LogSample> {
         let Ok(mut f) = std::fs::File::open(&self.path) else { return Vec::new() };
         let len = f.metadata().map(|m| m.len()).unwrap_or(0);
-        if len < self.pos {
-            // arquivo recriado (o larp comeca um play.log novo a cada sessao)
+        if self.pos > 0 && (len < self.pos || file_head(&self.path) != self.head) {
+            // arquivo recriado: o larp comeca um play.log novo a cada sessao
             self.pos = 0;
             self.rest.clear();
+            self.head.clear();
         }
         if len == self.pos || f.seek(SeekFrom::Start(self.pos)).is_err() {
             return Vec::new();
@@ -192,7 +203,7 @@ impl Recorder {
     }
 
     /// Resumo da sessao; `None` se o jogo nao chegou a rodar de verdade (menos de 3 medidas de FPS).
-    pub fn finish(&self, config: String, gpu: String, when: String) -> Option<Session> {
+    pub fn finish(&self, config: String, picture: Vec<Option<String>>, gpu: String, when: String) -> Option<Session> {
         if self.fps.len() < 3 {
             return None;
         }
@@ -204,6 +215,7 @@ impl Recorder {
         Some(Session {
             when,
             config,
+            picture: Some(picture),
             gpu,
             minutes: self.seconds / 60.0,
             fps_avg: avg(&self.fps).unwrap_or(0.0),
@@ -223,11 +235,14 @@ impl Recorder {
 }
 
 /// Resumo de uma sessao de jogo.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Session {
     pub when: String,
     /// Resumo dos graficos (ex.: "DLSS Equilibrado · Geração 2x (FSR)").
     pub config: String,
+    /// As opcoes exatas (na ordem de `graphics::ALL`), para reaplicar.
+    pub picture: Option<Vec<Option<String>>>,
     pub gpu: String,
     pub minutes: f32,
     pub fps_avg: f32,
@@ -261,6 +276,20 @@ pub struct ConfigStats {
     pub fps_avg: f32,
     pub fps_low: f32,
     pub gpu_temp_max: Option<f32>,
+    /// Opcoes da sessao mais recente com essa configuracao.
+    pub picture: Option<Vec<Option<String>>>,
+}
+
+impl Session {
+    /// "2026-12-08_05-40-12" -> "08/12 05:40".
+    pub fn when_short(&self) -> String {
+        let w = &self.when;
+        if w.len() >= 16 && w.as_bytes()[10] == b'_' {
+            format!("{}/{} {}:{}", &w[8..10], &w[5..7], &w[11..13], &w[14..16])
+        } else {
+            w.clone()
+        }
+    }
 }
 
 impl History {
@@ -308,6 +337,9 @@ impl History {
                         (Some(a), Some(b)) => Some(a.max(b)),
                         (a, b) => a.or(b),
                     };
+                    if s.picture.is_some() {
+                        c.picture = s.picture.clone();
+                    }
                 }
                 None => out.push(ConfigStats {
                     config: s.config.clone(),
@@ -316,6 +348,7 @@ impl History {
                     fps_avg: s.fps_avg,
                     fps_low: s.fps_low,
                     gpu_temp_max: s.gpu_temp_max,
+                    picture: s.picture.clone(),
                 }),
             }
         }
@@ -359,6 +392,11 @@ mod tests {
         // larp recria o arquivo numa sessao nova
         std::fs::write(&p, "pipelines: every queued one is made\n").unwrap();
         assert_eq!(t.read(), vec![LogSample::ShadersReady]);
+        // arquivo novo ja maior que o antigo na primeira leitura: comeco diferente
+        std::fs::write(&p, format!("{FRAMES}\n")).unwrap();
+        let mut t = LogTail::new(&p);
+        std::fs::write(&p, format!("2026 novo log\n{MEMORY}\n{MEMORY}\n{FRAMES}\n")).unwrap();
+        assert_eq!(t.read().len(), 3);
     }
 
     fn sys(temp: u32) -> SysSample {
@@ -375,14 +413,15 @@ mod tests {
         let mut r = Recorder::default();
         r.log(LogSample::Frames { fps: 5.0, ms: 200.0, gpu_ms: None, busy: Some(100.0) });
         r.sys(sys(60), 1.0);
-        assert!(r.finish("x".into(), "g".into(), "t".into()).is_none());
+        assert!(r.finish("x".into(), vec![], "g".into(), "t".into()).is_none());
         r.log(LogSample::ShadersReady);
         for f in [60.0, 62.0, 58.0, 30.0, 61.0, 63.0, 60.0, 59.0, 62.0, 60.0] {
             r.log(LogSample::Frames { fps: f, ms: 1000.0 / f, gpu_ms: None, busy: Some(95.0) });
             r.sys(sys(70), 5.0);
         }
         r.sys(sys(78), 5.0);
-        let s = r.finish("DLSS".into(), "RTX 3070".into(), "hoje".into()).unwrap();
+        let s = r.finish("DLSS".into(), vec![Some("dlss".into())], "RTX 3070".into(), "2026-12-08_05-40-12".into()).unwrap();
+        assert_eq!(s.when_short(), "08/12 05:40");
         assert!((s.fps_avg - 57.5).abs() < 0.01, "{}", s.fps_avg);
         assert_eq!(s.fps_low, 30.0);
         assert_eq!(s.fps_max, 63.0);
@@ -402,15 +441,8 @@ mod tests {
             fps_avg: fps,
             fps_low: fps - 10.0,
             fps_max: fps + 5.0,
-            gpu_busy: None,
-            gpu_temp_avg: None,
             gpu_temp_max: Some(70.0),
-            gpu_power_avg: None,
-            vram_peak_mb: None,
-            vram_budget_mb: None,
-            cpu_avg: None,
-            ram_peak_mb: None,
-            ram_total_mb: None,
+            ..Default::default()
         };
         let mut h = History::default();
         h.push(mk("FSR", 70.0, 30.0));

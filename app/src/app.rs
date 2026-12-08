@@ -12,6 +12,7 @@ use vilauncher_core::gpu::{Gpu, Vendor};
 use vilauncher_core::graphics::{self, Picture, Support};
 use vilauncher_core::hw::{Hardware, Tier};
 use vilauncher_core::launch;
+use vilauncher_core::perf::{History, Session};
 use vilauncher_core::update;
 use vilauncher_core::scan::{self, ScanState};
 use vilauncher_core::settings::{self, Channel, Console, Input, Settings};
@@ -65,6 +66,9 @@ pub struct App {
     upd_handled: bool,
     install_target: PathBuf,
     game: Option<Game>,
+    /// Medicao de desempenho da sessao em andamento.
+    perf: Option<tasks::PerfWatch>,
+    history: History,
     modal: Option<Modal>,
     toast: Option<(String, Color32, Instant)>,
     job: Shared<Option<Result<String, String>>>,
@@ -123,6 +127,8 @@ impl App {
             upd: Updater::default(),
             upd_handled: true,
             game: None,
+            perf: None,
+            history: History::default(),
             modal: None,
             toast: None,
             job: shared(None),
@@ -133,6 +139,7 @@ impl App {
         };
         app.refresh_backups();
         app.refresh_gfx();
+        app.history = History::load(&app.cfg_dir);
         if let Some(p) = app.s.background.clone() {
             app.bg = load_background(&cc.egui_ctx, &p);
         }
@@ -347,6 +354,8 @@ impl App {
         match launch::spawn(&plan, &log) {
             Ok(child) => {
                 self.game = Some(Game::start(ctx, child, log));
+                let gpu = self.gpus.first().map(|g| g.short_name()).unwrap_or_default();
+                self.perf = Some(tasks::PerfWatch::start(ctx, rt.play_log(), gpu, self.gfx.summary(&self.gfx_sup), self.gfx.to_strings()));
                 self.toast("Jogo iniciado!", OK);
                 if self.s.close_on_play {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -450,8 +459,18 @@ impl App {
             let crashes = rt.as_ref().map(|r| r.crashes_log()).filter(|p| fresh(p));
             self.game = None;
             self.refresh_gfx();
+            let session = self.perf.take().and_then(|p| p.finish());
+            if let Some(sess) = &session {
+                self.history.push(sess.clone());
+                if let Err(e) = self.history.save(&self.cfg_dir) {
+                    self.toast(format!("Não foi possível salvar o histórico de desempenho: {e}"), WARN);
+                }
+            }
             match code {
-                Some(0) => self.toast("Jogo fechado.", MUTED),
+                Some(0) => match &session {
+                    Some(sess) => self.toast(format!("Jogo fechado: {:.0} fps de média.", sess.fps_avg), OK),
+                    None => self.toast("Jogo fechado.", MUTED),
+                },
                 None => self.toast("Jogo encerrado.", MUTED),
                 Some(c) => {
                     let mut log = play.as_deref().and_then(|p| tail_lines(p, 60)).unwrap_or_default();
@@ -495,6 +514,12 @@ impl App {
             .map(|c| c.level)
             .max()
             .unwrap_or(Level::Info);
+
+        if self.game.is_some() {
+            self.live_card(ui);
+        } else if let Some(last) = self.history.last().cloned() {
+            session_card(ui, &last);
+        }
 
         if cfg!(windows) && !self.shortcuts_ok && !self.s.shortcut_dismissed {
             card(ui, None, |ui| {
@@ -969,6 +994,145 @@ impl App {
         }
     }
 
+    /// Quadro "Ao vivo" durante o jogo: FPS do LarpCity e sensores do PC.
+    fn live_card(&mut self, ui: &mut Ui) {
+        let Some(pw) = &self.perf else { return };
+        let live = pw.live();
+        let gpu_name = self.gpus.first().map(|g| g.short_name()).unwrap_or_else(|| "Placa de vídeo".into());
+        card(ui, Some("AO VIVO"), |ui| {
+            ui.horizontal(|ui| {
+                match (live.fps, live.shaders_ready) {
+                    (Some(fps), true) => {
+                        ui.label(RichText::new(format!("{fps:.0}")).font(title_font(40.0)).color(fps_color(fps)));
+                        ui.vertical(|ui| {
+                            ui.add_space(6.0);
+                            ui.label(RichText::new("fps").font(bold(14.0)).color(MUTED));
+                            if let Some(ms) = live.ms {
+                                ui.label(RichText::new(format!("{} ms por quadro", dec(ms, 1))).size(12.5).color(MUTED));
+                            }
+                        });
+                    }
+                    _ => {
+                        ui.add(egui::Spinner::new().color(PINK));
+                        ui.label(RichText::new("Compilando shaders: o FPS aparece quando terminar.").color(MUTED));
+                    }
+                }
+            });
+            let sys = live.sys.clone().unwrap_or_default();
+            egui::Grid::new("ao_vivo").num_columns(2).spacing(vec2(12.0, 7.0)).show(ui, |ui| {
+                // placa: sensores da NVIDIA, senao o que o LarpCity informa
+                ui.label(RichText::new("Placa").size(13.0).color(MUTED));
+                let mut parts: Vec<RichText> = Vec::new();
+                let util = sys.gpu.as_ref().and_then(|g| g.util_pct.map(|u| u as f32)).or(live.busy);
+                if let Some(u) = util {
+                    parts.push(RichText::new(format!("{u:.0}% em uso")).size(13.5)); // 100% na placa e o normal num jogo
+                }
+                if let Some(t) = sys.gpu.as_ref().and_then(|g| g.temp_c) {
+                    parts.push(RichText::new(format!("{t} °C")).size(13.5).color(temp_color(t as f32)));
+                }
+                if let Some(w) = sys.gpu.as_ref().and_then(|g| g.power_w) {
+                    parts.push(RichText::new(format!("{w:.0} W")).size(13.5).color(MUTED));
+                }
+                if let Some(c) = sys.gpu.as_ref().and_then(|g| g.clock_mhz) {
+                    parts.push(RichText::new(format!("{c} MHz")).size(13.5).color(MUTED));
+                }
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.label(RichText::new(gpu_name.clone()).size(13.5));
+                    if !parts.is_empty() {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            for (i, p) in parts.into_iter().enumerate() {
+                                if i > 0 {
+                                    ui.label(RichText::new("·").color(MUTED));
+                                }
+                                ui.add(egui::Label::new(p).extend());
+                            }
+                        });
+                    }
+                });
+                ui.end_row();
+                let vram = match sys.gpu.as_ref().filter(|g| g.vram_total > 0) {
+                    Some(g) => Some((g.vram_used, g.vram_total)),
+                    None => live.card_mb.map(|(u, b)| ((u as u64) << 20, (b as u64) << 20)),
+                };
+                if let Some((used, total)) = vram {
+                    ui.label(RichText::new("VRAM").size(13.0).color(MUTED));
+                    meter(ui, used as f32 / total.max(1) as f32, format!("{} / {} GB", gb(used), gb(total)));
+                    ui.end_row();
+                }
+                if sys.ram_total > 0 {
+                    ui.label(RichText::new("RAM").size(13.0).color(MUTED));
+                    meter(ui, sys.ram_used as f32 / sys.ram_total as f32, format!("{} / {} GB", gb(sys.ram_used), gb(sys.ram_total)));
+                    ui.end_row();
+                }
+                if let Some(c) = sys.cpu_pct {
+                    ui.label(RichText::new("Processador").size(13.0).color(MUTED));
+                    meter(ui, c / 100.0, format!("{c:.0}%"));
+                    ui.end_row();
+                }
+            });
+            if sys.gpu.is_none() {
+                ui.label(RichText::new("Temperatura e consumo da placa só aparecem em placas NVIDIA (pelo driver). Uso e VRAM vêm do LarpCity.").size(11.5).color(MUTED));
+            }
+        });
+    }
+
+    /// Medias por configuracao de graficos, nesta placa.
+    fn history_card(&mut self, ui: &mut Ui) {
+        let gpu = self.gpus.first().map(|g| g.short_name()).unwrap_or_default();
+        let stats = self.history.by_config(&gpu);
+        let mut apply: Option<Vec<Option<String>>> = None;
+        let mut clear = false;
+        card(ui, Some("HISTÓRICO DE DESEMPENHO"), |ui| {
+            if stats.is_empty() {
+                ui.label(RichText::new("Ainda vazio. A cada vez que você joga pelo launcher, ele guarda o FPS e os sensores da sessão junto com os gráficos usados. Aqui aparece qual configuração rendeu mais neste PC.").size(12.5).color(MUTED));
+                return;
+            }
+            ui.label(RichText::new(format!("Média por configuração, nesta placa ({gpu}). FPS contado só depois dos shaders.")).size(12.0).color(MUTED));
+            ui.add_space(2.0);
+            for (i, c) in stats.iter().enumerate() {
+                egui::Frame::new().fill(Color32::from_white_alpha(if i == 0 { 14 } else { 7 })).corner_radius(CornerRadius::same(10)).inner_margin(egui::Margin::symmetric(10, 7)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(format!("{:.0}", c.fps_avg)).font(bold(20.0)).color(fps_color(c.fps_avg)));
+                        ui.vertical(|ui| {
+                            ui.label(RichText::new(&c.config).font(bold(13.5)));
+                            let sessoes = if c.sessions == 1 { "1 sessão".to_string() } else { format!("{} sessões", c.sessions) };
+                            let mut t = format!("fps de média · pior {:.0} · {sessoes}, {:.0} min", c.fps_low, c.minutes);
+                            if let Some(temp) = c.gpu_temp_max {
+                                t += &format!(" · até {temp:.0} °C");
+                            }
+                            ui.label(RichText::new(t).size(12.0).color(MUTED));
+                        });
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if let Some(p) = &c.picture
+                                && graphics::Picture::from_strings(p) != self.gfx
+                                && self.game.is_none()
+                                && small_button(ui, "Usar").on_hover_text("Aplica estes gráficos").clicked()
+                            {
+                                apply = Some(p.clone());
+                            }
+                        });
+                    });
+                });
+            }
+            if ui.link("Limpar histórico").clicked() {
+                clear = true;
+            }
+        });
+        if let Some(p) = apply {
+            self.gfx = graphics::Picture::from_strings(&p);
+            let ctx = ui.ctx().clone();
+            self.save_gfx(&ctx);
+            self.toast("Gráficos aplicados.", OK);
+        }
+        if clear {
+            self.history = History::default();
+            let _ = self.history.save(&self.cfg_dir);
+        }
+    }
+
     /// Quadro "Graficos": upscaler, geracao de quadros etc., gravados no settings.ini do jogo.
     fn graphics_card(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
@@ -1157,6 +1321,7 @@ impl App {
         let gb = self.vram_gb();
         self.pc_card(ui);
         self.graphics_card(ui);
+        self.history_card(ui);
         card(ui, Some("DESEMPENHO"), |ui| {
             ui.horizontal(|ui| {
                 ui.label("Orçamento de streaming");
@@ -1581,6 +1746,97 @@ impl App {
                 _ => {}
             }
         });
+    }
+}
+
+/// Resumo da ultima sessao (aba Jogar).
+fn session_card(ui: &mut Ui, s: &Session) {
+    card(ui, Some("ÚLTIMA SESSÃO"), |ui| {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(format!("{:.0}", s.fps_avg)).font(title_font(32.0)).color(fps_color(s.fps_avg)));
+            ui.vertical(|ui| {
+                ui.add_space(3.0);
+                ui.label(RichText::new(format!("fps de média  ·  pior {:.0}  ·  máx. {:.0}", s.fps_low, s.fps_max)).font(bold(13.5)));
+                ui.label(RichText::new(format!("{}  ·  {:.0} min  ·  {}", s.when_short(), s.minutes, s.config)).size(12.0).color(MUTED));
+            });
+        });
+        let mut gpu = vec![s.gpu.clone()];
+        if let Some(b) = s.gpu_busy {
+            gpu.push(format!("{b:.0}%"));
+        }
+        if let Some(t) = s.gpu_temp_max {
+            gpu.push(format!("até {t:.0} °C"));
+        }
+        if let Some(w) = s.gpu_power_avg {
+            gpu.push(format!("{w:.0} W"));
+        }
+        if let Some(v) = s.vram_peak_mb {
+            gpu.push(format!("VRAM até {} GB", gb((v as u64) << 20)));
+        }
+        ui.label(RichText::new(gpu.join("  ·  ")).size(12.5));
+        let mut pc = Vec::new();
+        if let Some(c) = s.cpu_avg {
+            pc.push(format!("Processador {c:.0}%"));
+        }
+        if let Some(r) = s.ram_peak_mb {
+            pc.push(format!("RAM até {} GB", gb((r as u64) << 20)));
+        }
+        if !pc.is_empty() {
+            ui.label(RichText::new(pc.join("  ·  ")).size(12.5).color(MUTED));
+        }
+    });
+}
+
+/// Barra fina com texto (VRAM, RAM, processador).
+fn meter(ui: &mut Ui, frac: f32, text: String) {
+    let frac = frac.clamp(0.0, 1.0);
+    ui.horizontal(|ui| {
+        let (rect, _) = ui.allocate_exact_size(vec2(170.0, 10.0), egui::Sense::hover());
+        let p = ui.painter();
+        p.rect_filled(rect, CornerRadius::same(5), Color32::from_white_alpha(18));
+        let mut fill = rect;
+        fill.set_width(rect.width() * frac);
+        p.rect_filled(fill, CornerRadius::same(5), load_color(frac * 100.0));
+        ui.label(RichText::new(text).size(13.0));
+    });
+}
+
+/// Numero com virgula (pt-BR).
+fn dec(v: f32, places: usize) -> String {
+    format!("{v:.places$}").replace('.', ",")
+}
+
+fn gb(bytes: u64) -> String {
+    dec(bytes as f32 / (1u64 << 30) as f32, 1)
+}
+
+fn fps_color(fps: f32) -> Color32 {
+    if fps >= 55.0 {
+        OK
+    } else if fps >= 30.0 {
+        WARN
+    } else {
+        ERR
+    }
+}
+
+fn load_color(pct: f32) -> Color32 {
+    if pct < 75.0 {
+        TEAL
+    } else if pct < 92.0 {
+        WARN
+    } else {
+        ERR
+    }
+}
+
+fn temp_color(c: f32) -> Color32 {
+    if c < 75.0 {
+        OK
+    } else if c < 85.0 {
+        WARN
+    } else {
+        ERR
     }
 }
 

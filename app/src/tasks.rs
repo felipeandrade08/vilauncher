@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 use std::process::Child;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -247,6 +247,59 @@ impl Game {
     /// Um log so conta se foi escrito depois que este jogo abriu.
     pub fn fresh(&self, path: &std::path::Path) -> bool {
         std::fs::metadata(path).and_then(|m| m.modified()).is_ok_and(|t| t >= self.started_wall)
+    }
+}
+
+// ------------------------------------------------------------------ desempenho
+
+/// Le o play.log e o sistema a cada segundo enquanto o jogo roda.
+pub struct PerfWatch {
+    pub rec: Shared<vilauncher_core::perf::Recorder>,
+    /// Graficos e placa no momento em que o jogo abriu.
+    pub config: String,
+    pub picture: Vec<Option<String>>,
+    pub gpu: String,
+    stop: Arc<AtomicBool>,
+}
+
+impl PerfWatch {
+    pub fn start(ctx: &egui::Context, play_log: PathBuf, gpu: String, config: String, picture: Vec<Option<String>>) -> Self {
+        let rec = shared(vilauncher_core::perf::Recorder::default());
+        let stop = Arc::new(AtomicBool::new(false));
+        let (rec2, stop2, ctx2, gpu2) = (rec.clone(), stop.clone(), ctx.clone(), gpu.clone());
+        std::thread::spawn(move || {
+            let mut tail = vilauncher_core::perf::LogTail::new(play_log);
+            let mut mon = vilauncher_core::sysmon::Monitor::new(Some(&gpu2));
+            let mut last = Instant::now();
+            mon.sample(); // base do processador
+            while !stop2.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(1000));
+                let s = mon.sample();
+                let lines = tail.read();
+                let dt = last.elapsed().as_secs_f32();
+                last = Instant::now();
+                {
+                    let mut r = rec2.lock().unwrap();
+                    for l in lines {
+                        r.log(l);
+                    }
+                    r.sys(s, dt);
+                }
+                ctx2.request_repaint();
+            }
+        });
+        Self { rec, config, picture, gpu, stop }
+    }
+
+    pub fn live(&self) -> vilauncher_core::perf::Live {
+        self.rec.lock().unwrap().live.clone()
+    }
+
+    /// Para de ler e devolve o resumo (se o jogo chegou a rodar).
+    pub fn finish(self) -> Option<vilauncher_core::perf::Session> {
+        self.stop.store(true, Ordering::Relaxed);
+        // pega o que o larp escreveu no fim
+        self.rec.lock().unwrap().finish(self.config.clone(), self.picture.clone(), self.gpu.clone(), winutil::local_stamp())
     }
 }
 

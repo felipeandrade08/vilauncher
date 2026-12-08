@@ -102,6 +102,21 @@ impl Picture {
         self.values[Self::idx(opt)] = v;
     }
 
+    /// Para guardar no historico de desempenho.
+    pub fn to_strings(&self) -> Vec<Option<String>> {
+        self.values.iter().map(|v| v.map(str::to_owned)).collect()
+    }
+
+    /// O contrario de `to_strings` (valores desconhecidos viram padrao).
+    pub fn from_strings(v: &[Option<String>]) -> Picture {
+        let mut p = Picture::default();
+        for (opt, val) in ALL.iter().zip(v) {
+            let found = val.as_deref().and_then(|x| opt.choices.iter().find(|c| c.ini == x)).map(|c| c.ini);
+            p.set(opt, found);
+        }
+        p
+    }
+
     /// Texto de uma opcao como o launcher mostra.
     pub fn label(&self, opt: &Opt) -> &'static str {
         match self.get(opt) {
@@ -623,6 +638,7 @@ mod tests {
         let pic = out.find("upscaler_mode = quality").unwrap();
         assert!(pic < out.find("[layer]").unwrap(), "{out}");
         assert_eq!(parse(&out), p);
+        assert_eq!(Picture::from_strings(&p.to_strings()), p);
         // arquivo vazio
         let out = apply("", &p);
         assert!(out.starts_with("[picture]\n"), "{out}");
