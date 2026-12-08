@@ -1,16 +1,24 @@
 # Compila o VILAUNCHER.exe no Windows e publica uma release no GitHub.
-# Roda quando uma tag v* e enviada (ex.: git tag v1.1.1 && git push origin v1.1.1),
-# ou manualmente pela aba Actions (so compila e guarda o .exe como artefato).
+# Roda a cada push na main (e em tags v*): se a versao de app/Cargo.toml
+# ainda nao tem release (tag vX.Y.Z), cria a tag e a release com o .exe.
+# Para lancar uma versao nova, basta subir o numero da versao.
+# Tambem pode ser disparado pela aba Actions.
 
 name: Release
 
 on:
   push:
+    branches: [main]
     tags: ["v*"]
   workflow_dispatch:
 
 permissions:
   contents: write
+
+# uma execucao por vez, para duas nao tentarem criar a mesma release
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
   windows:
@@ -42,12 +50,18 @@ jobs:
           name: VILAUNCHER
           path: dist/*
 
-      - name: Publicar release
-        if: startsWith(github.ref, 'refs/tags/')
+      - name: Publicar release (se a versao for nova)
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/VILAUNCHER.exe dist/VILAUNCHER-windows.zip dist/SHA256.txt \
-            --title "VILAUNCHER ${GITHUB_REF_NAME#v}" \
+          ver=$(grep -m1 '^version' app/Cargo.toml | cut -d'"' -f2)
+          tag="v$ver"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "A release $tag ja existe; nada a publicar."
+            exit 0
+          fi
+          gh release create "$tag" dist/VILAUNCHER.exe dist/VILAUNCHER-windows.zip dist/SHA256.txt \
+            --target "$GITHUB_SHA" \
+            --title "VILAUNCHER $ver" \
             --notes-file .github/release-notes.md
