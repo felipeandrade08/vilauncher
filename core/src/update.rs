@@ -177,6 +177,12 @@ pub fn pick_larp_amd(rel: &Release) -> Option<Asset> {
 
 /// Busca no GitHub; se falhar, no espelho oficial do Codeberg.
 pub fn fetch_releases() -> Result<(Vec<Release>, Source), String> {
+    // Fora do Windows, para testar a interface sem rede: VILAUNCHER_FAKE_RELEASES=<arquivo .json>
+    #[cfg(not(windows))]
+    if let Some(p) = std::env::var_os("VILAUNCHER_FAKE_RELEASES") {
+        let text = std::fs::read_to_string(p).map_err(|e| e.to_string())?;
+        return serde_json::from_str(&text).map(|v| (v, Source::GitHub)).map_err(|e| e.to_string());
+    }
     match fetch_from(crate::RELEASES_API) {
         Ok(v) if !v.is_empty() => Ok((v, Source::GitHub)),
         first => {

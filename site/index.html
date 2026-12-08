@@ -18,6 +18,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Anton&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 :root {
   --night: #140A30;
   --deep: #0B0619;
@@ -146,7 +147,90 @@ details p { color: var(--muted); margin: 12px 0 0; max-width: 64ch; }
 footer { padding: 34px 0 48px; border-top: 1px solid rgba(196, 182, 214, .14); color: var(--muted); font-size: 14px; }
 footer p { margin: 0 0 6px; max-width: 80ch; }
 
+/* ------------------------------------------------ rolagem: parallax do por do sol */
+.par { transform-box: view-box; }
+.par-stars { transform: translateY(calc(var(--p, 0) * -70px)); }
+.par-sun { transform: translateY(calc(var(--p, 0) * 190px)); }
+.par-palms { transform: translateY(calc(var(--p, 0) * 46px)); }
+.hero-copy { transform: translateY(calc(var(--p, 0) * -90px)); opacity: calc(1 - var(--p, 0) * 1.3); }
+
+/* ------------------------------------------------ numeros do projeto */
+.stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(16px, 4vw, 56px); padding-block: 64px 8px; }
+.stats[hidden] { display: none; }
+.stat b { display: block; font-family: var(--display); font-weight: 400; font-size: clamp(44px, 6.2vw, 84px); line-height: 1;
+  background: linear-gradient(90deg, var(--pink), var(--orange) 55%, var(--gold)); -webkit-background-clip: text; background-clip: text; color: transparent; font-variant-numeric: tabular-nums; }
+.stat span { color: var(--muted); font-size: 15px; }
+
+/* ------------------------------------------------ revelar ao rolar */
+.js [data-reveal] { opacity: 0; transform: translateY(36px); transition: opacity .9s cubic-bezier(.2, .8, .2, 1) var(--d, 0s), transform .9s cubic-bezier(.2, .8, .2, 1) var(--d, 0s); }
+.js [data-reveal].on { opacity: 1; transform: none; }
+.js .window[data-reveal] { transform: perspective(1400px) translateX(70px) rotateY(-16deg) scale(.96); }
+.js .row:nth-child(odd) .window[data-reveal] { transform: perspective(1400px) translateX(-70px) rotateY(16deg) scale(.96); }
+.js .window[data-reveal].on { transform: perspective(1400px) rotateX(var(--tx, 0deg)) rotateY(var(--ty, 0deg)); transition: opacity .9s ease var(--d, 0s), transform .9s cubic-bezier(.2, .8, .2, 1) var(--d, 0s); }
+.js .window.tilting { transition: transform .12s ease-out !important; }
+.window { position: relative; }
+.window::after { content: ""; position: absolute; inset: 0; pointer-events: none; border-radius: inherit; opacity: 0; transition: opacity .3s;
+  background: radial-gradient(420px circle at var(--gx, 50%) var(--gy, 0%), rgba(255, 255, 255, .13), transparent 60%); }
+.window.tilting::after { opacity: 1; }
+h2::after { content: ""; display: block; width: 72px; height: 4px; margin-top: 14px; border-radius: 4px; background: linear-gradient(90deg, var(--pink), var(--gold));
+  transform-origin: left; transition: transform 1s .25s cubic-bezier(.2, .8, .2, 1); }
+.final h2::after { margin-inline: auto; transform-origin: center; }
+.js h2[data-reveal]:not(.on)::after { transform: scaleX(0); }
+
+/* brilho que passa pelo botao */
+.play { overflow: hidden; }
+.play::after { content: ""; position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
+  background: linear-gradient(105deg, transparent 38%, rgba(255, 255, 255, .5) 50%, transparent 62%); background-size: 260% 100%; background-position: 140% 0; }
+.play:hover::after { animation: shine .9s ease; }
+.intro .play::after { animation: shine 1.1s 3.1s ease; }
+@keyframes shine { to { background-position: -40% 0; } }
+
+/* ------------------------------------------------ novidades */
+.news { padding-block: 10px 110px; }
+.news ol { list-style: none; margin: 34px 0 0; padding: 0; border-left: 2px solid rgba(255, 62, 138, .35); }
+.news li { position: relative; padding: 0 0 26px 26px; }
+.news li::before { content: ""; position: absolute; left: -7px; top: .45em; width: 12px; height: 12px; border-radius: 50%; background: var(--deep); border: 2px solid var(--pink); }
+.news li:first-child::before { background: var(--gold); border-color: var(--gold); box-shadow: 0 0 0 5px rgba(255, 209, 102, .18); }
+.news h3 { margin: 0 0 4px; font-size: 19px; }
+.news h3 a { color: var(--text); text-decoration: none; }
+.news h3 a:hover { text-decoration: underline; text-underline-offset: 4px; }
+.news p { color: var(--muted); margin: 0; font-size: 15.5px; max-width: 70ch; }
+
+/* ------------------------------------------------ feedback */
+.feedback { padding-block: 100px 40px; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: clamp(28px, 5vw, 72px); align-items: start; }
+.fb { display: grid; gap: 18px; background: rgba(255, 255, 255, .035); border: 1px solid rgba(255, 62, 138, .25); border-radius: 18px; padding: clamp(20px, 3vw, 32px); }
+.fb label, .fb legend { display: block; font-weight: 600; font-size: 15px; margin-bottom: 8px; }
+.fb fieldset { border: 0; margin: 0; padding: 0; }
+.fb input[type=text], .fb select, .fb textarea { width: 100%; font: 500 16px var(--body); color: var(--text); background: rgba(12, 6, 28, .7);
+  border: 1px solid rgba(196, 182, 214, .25); border-radius: 12px; padding: 12px 14px; transition: border-color .2s, box-shadow .2s; }
+.fb textarea { min-height: 130px; resize: vertical; }
+.fb input:focus, .fb select:focus, .fb textarea:focus { outline: none; border-color: var(--pink); box-shadow: 0 0 0 4px rgba(255, 62, 138, .18); }
+.fb select option { background: #1A0F33; }
+.kinds { display: flex; flex-wrap: wrap; gap: 8px; }
+.kinds input { position: absolute; opacity: 0; pointer-events: none; }
+.kinds label { margin: 0; cursor: pointer; padding: 8px 16px; border-radius: 99px; border: 1px solid rgba(196, 182, 214, .3); color: var(--muted); font-weight: 600; transition: background .2s, color .2s, border-color .2s, transform .15s; }
+.kinds label:hover { border-color: var(--pink); color: var(--text); }
+.kinds input:checked + label { background: linear-gradient(90deg, var(--pink), var(--orange)); color: #fff; border-color: transparent; }
+.kinds input:focus-visible + label { outline: 3px solid var(--gold); outline-offset: 2px; }
+.stars { display: inline-flex; flex-direction: row-reverse; gap: 4px; }
+.stars input { position: absolute; opacity: 0; pointer-events: none; }
+.stars label { margin: 0; cursor: pointer; width: 40px; height: 40px; color: rgba(196, 182, 214, .35); transition: color .15s, transform .15s; }
+.stars label svg { width: 100%; height: 100%; display: block; }
+.stars label:hover, .stars label:hover ~ label, .stars input:checked ~ label { color: var(--gold); }
+.stars label:hover { transform: scale(1.12) rotate(-6deg); }
+.stars input:focus-visible + label { outline: 3px solid var(--gold); outline-offset: 2px; border-radius: 8px; }
+.stars input:checked + label { animation: pop .35s ease; }
+@keyframes pop { 50% { transform: scale(1.3) rotate(8deg); } }
+.send { justify-self: start; border: 0; cursor: pointer; font: 700 16px var(--body); color: #fff; padding: 14px 26px; border-radius: 14px;
+  background: linear-gradient(90deg, var(--pink), var(--orange)); box-shadow: 0 14px 34px -12px rgba(255, 62, 138, .7); transition: transform .15s, filter .15s; }
+.send:hover { transform: translateY(-2px); filter: brightness(1.08); }
+.fb-note { margin: 0; font-size: 13.5px; color: var(--muted); }
+.fb-done { display: none; padding: 16px 18px; border-radius: 14px; background: rgba(79, 209, 197, .12); border: 1px solid rgba(79, 209, 197, .45); color: var(--text); }
+.fb.sent .fb-done { display: block; animation: lift .5s ease both; }
+
 @media (max-width: 860px) {
+  .stats { grid-template-columns: 1fr; gap: 22px; }
+  .feedback { grid-template-columns: 1fr; }
   .row, .row:nth-child(even) { grid-template-columns: 1fr; margin-bottom: 84px; }
   .row:nth-child(even) .copy { order: 0; }
   .steps, .trust .grid { grid-template-columns: 1fr; }
@@ -158,6 +242,8 @@ footer p { margin: 0 0 6px; max-width: 80ch; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
+  .par, .hero-copy { transform: none !important; opacity: 1 !important; }
+  .js [data-reveal] { opacity: 1 !important; transform: none !important; }
 }
 </style>
 </head>
@@ -205,19 +291,21 @@ footer p { margin: 0 0 6px; max-width: 80ch; }
 <circle fill="#0C0618" cx="-22.0" cy="-100.0" r="3"/></symbol>
     </defs>
     <rect class="sky in" width="1600" height="561" fill="url(#sky)"/>
-    <g id="stars"><circle class="star" cx="518" cy="50" r="1.6" fill="#fff" style="--d:1.9s;animation-delay:-3.3s"/><circle class="star" cx="151" cy="192" r="1.6" fill="#fff" style="--d:2.4s;animation-delay:-0.3s"/><circle class="star" cx="669" cy="79" r="1.6" fill="#fff" style="--d:2.9s;animation-delay:-3.3s"/><circle class="star" cx="198" cy="74" r="1.6" fill="#fff" style="--d:3.4s;animation-delay:-0.2s"/><circle class="star" cx="937" cy="16" r="1.1" fill="#fff" style="--d:1.9s;animation-delay:-3.4s"/><circle class="star" cx="463" cy="48" r="1.1" fill="#fff" style="--d:3.3s;animation-delay:-2.2s"/><circle class="star" cx="1091" cy="34" r="1.6" fill="#fff" style="--d:3.5s;animation-delay:-1.5s"/><circle class="star" cx="876" cy="21" r="1.1" fill="#fff" style="--d:3.5s;animation-delay:-2.0s"/><circle class="star" cx="851" cy="256" r="1.3" fill="#fff" style="--d:3.4s;animation-delay:-1.8s"/><circle class="star" cx="480" cy="262" r="1.6" fill="#fff" style="--d:3.9s;animation-delay:-0.3s"/><circle class="star" cx="480" cy="163" r="1.3" fill="#fff" style="--d:3.8s;animation-delay:-1.2s"/><circle class="star" cx="1568" cy="39" r="1.3" fill="#fff" style="--d:2.2s;animation-delay:-1.4s"/><circle class="star" cx="1493" cy="139" r="1.6" fill="#fff" style="--d:2.0s;animation-delay:-2.2s"/><circle class="star" cx="1263" cy="270" r="1.3" fill="#fff" style="--d:3.7s;animation-delay:-2.4s"/><circle class="star" cx="928" cy="151" r="1.1" fill="#fff" style="--d:4.4s;animation-delay:-1.9s"/><circle class="star" cx="1063" cy="20" r="1.6" fill="#fff" style="--d:2.6s;animation-delay:-2.3s"/><circle class="star" cx="1090" cy="147" r="1.6" fill="#fff" style="--d:2.8s;animation-delay:-2.7s"/><circle class="star" cx="36" cy="152" r="1.1" fill="#fff" style="--d:3.4s;animation-delay:-2.0s"/><circle class="star" cx="349" cy="95" r="1.6" fill="#fff" style="--d:2.5s;animation-delay:-1.6s"/><circle class="star" cx="1394" cy="27" r="1.3" fill="#fff" style="--d:2.9s;animation-delay:-1.1s"/><circle class="star" cx="219" cy="142" r="1.6" fill="#fff" style="--d:2.6s;animation-delay:-1.7s"/><circle class="star" cx="574" cy="292" r="1.1" fill="#fff" style="--d:2.2s;animation-delay:-0.7s"/><circle class="star" cx="371" cy="77" r="1.3" fill="#fff" style="--d:4.0s;animation-delay:-0.7s"/><circle class="star" cx="451" cy="48" r="1.6" fill="#fff" style="--d:2.8s;animation-delay:-2.3s"/><circle class="star" cx="1525" cy="228" r="1.6" fill="#fff" style="--d:4.4s;animation-delay:-2.6s"/><circle class="star" cx="1184" cy="151" r="1.6" fill="#fff" style="--d:4.0s;animation-delay:-1.6s"/><circle class="star" cx="638" cy="34" r="1.6" fill="#fff" style="--d:2.9s;animation-delay:-0.8s"/><circle class="star" cx="1575" cy="145" r="1.1" fill="#fff" style="--d:2.7s;animation-delay:-0.2s"/><circle class="star" cx="0" cy="50" r="1.1" fill="#fff" style="--d:4.4s;animation-delay:-2.5s"/><circle class="star" cx="113" cy="69" r="1.3" fill="#fff" style="--d:2.2s;animation-delay:-1.0s"/><circle class="star" cx="556" cy="120" r="1.1" fill="#fff" style="--d:2.1s;animation-delay:-2.0s"/><circle class="star" cx="1565" cy="159" r="1.3" fill="#fff" style="--d:2.0s;animation-delay:-0.4s"/><circle class="star" cx="548" cy="87" r="1.6" fill="#fff" style="--d:2.2s;animation-delay:-0.1s"/><circle class="star" cx="1522" cy="174" r="1.1" fill="#fff" style="--d:3.7s;animation-delay:-3.7s"/><circle class="star" cx="1213" cy="98" r="1.6" fill="#fff" style="--d:4.1s;animation-delay:-2.8s"/><circle class="star" cx="418" cy="121" r="1.1" fill="#fff" style="--d:2.8s;animation-delay:-0.9s"/><circle class="star" cx="867" cy="166" r="1.6" fill="#fff" style="--d:2.4s;animation-delay:-3.2s"/><circle class="star" cx="1576" cy="281" r="1.1" fill="#fff" style="--d:4.0s;animation-delay:-3.0s"/><circle class="star" cx="363" cy="171" r="1.3" fill="#fff" style="--d:3.8s;animation-delay:-4.0s"/><circle class="star" cx="1264" cy="156" r="1.1" fill="#fff" style="--d:3.7s;animation-delay:-3.8s"/><circle class="star" cx="716" cy="309" r="1.3" fill="#fff" style="--d:4.4s;animation-delay:-1.5s"/><circle class="star" cx="353" cy="75" r="1.1" fill="#fff" style="--d:2.7s;animation-delay:-1.9s"/><circle class="star" cx="1576" cy="201" r="1.1" fill="#fff" style="--d:3.1s;animation-delay:-2.6s"/><circle class="star" cx="1279" cy="28" r="1.6" fill="#fff" style="--d:2.1s;animation-delay:-1.6s"/><circle class="star" cx="1138" cy="66" r="1.1" fill="#fff" style="--d:3.0s;animation-delay:-2.5s"/><circle class="star" cx="139" cy="312" r="1.6" fill="#fff" style="--d:2.9s;animation-delay:-1.6s"/><circle class="star" cx="1515" cy="239" r="1.1" fill="#fff" style="--d:4.5s;animation-delay:-0.1s"/><circle class="star" cx="945" cy="154" r="1.6" fill="#fff" style="--d:2.2s;animation-delay:-3.3s"/><circle class="star" cx="1568" cy="217" r="1.3" fill="#fff" style="--d:2.2s;animation-delay:-2.2s"/><circle class="star" cx="34" cy="264" r="1.6" fill="#fff" style="--d:3.6s;animation-delay:-2.1s"/><circle class="star" cx="1494" cy="143" r="1.1" fill="#fff" style="--d:4.0s;animation-delay:-0.8s"/><circle class="star" cx="403" cy="97" r="1.1" fill="#fff" style="--d:3.9s;animation-delay:-1.3s"/><circle class="star" cx="871" cy="275" r="1.1" fill="#fff" style="--d:4.3s;animation-delay:-1.4s"/><circle class="star" cx="733" cy="193" r="1.6" fill="#fff" style="--d:2.9s;animation-delay:-3.7s"/><circle class="star" cx="803" cy="176" r="1.6" fill="#fff" style="--d:3.2s;animation-delay:-3.5s"/><circle class="star" cx="1242" cy="201" r="1.1" fill="#fff" style="--d:2.3s;animation-delay:-1.9s"/><circle class="star" cx="1160" cy="184" r="1.3" fill="#fff" style="--d:3.6s;animation-delay:-2.1s"/><circle class="star" cx="772" cy="256" r="1.6" fill="#fff" style="--d:2.0s;animation-delay:-0.8s"/><circle class="star" cx="68" cy="32" r="1.3" fill="#fff" style="--d:3.3s;animation-delay:-3.0s"/><circle class="star" cx="1460" cy="146" r="1.6" fill="#fff" style="--d:4.4s;animation-delay:-2.4s"/><circle class="star" cx="319" cy="91" r="1.6" fill="#fff" style="--d:3.2s;animation-delay:-1.9s"/><circle class="star" cx="1506" cy="231" r="1.3" fill="#fff" style="--d:4.3s;animation-delay:-3.6s"/><circle class="star" cx="324" cy="148" r="1.3" fill="#fff" style="--d:2.1s;animation-delay:-1.8s"/><circle class="star" cx="116" cy="79" r="1.1" fill="#fff" style="--d:2.4s;animation-delay:-1.2s"/><circle class="star" cx="196" cy="256" r="1.6" fill="#fff" style="--d:3.5s;animation-delay:-1.5s"/><circle class="star" cx="405" cy="45" r="1.3" fill="#fff" style="--d:2.4s;animation-delay:-3.8s"/><circle class="star" cx="637" cy="161" r="1.6" fill="#fff" style="--d:4.0s;animation-delay:-0.6s"/><circle class="star" cx="690" cy="170" r="1.3" fill="#fff" style="--d:2.9s;animation-delay:-1.4s"/><circle class="star" cx="148" cy="121" r="1.3" fill="#fff" style="--d:3.3s;animation-delay:-1.8s"/><circle class="star" cx="29" cy="109" r="1.6" fill="#fff" style="--d:2.6s;animation-delay:-3.8s"/><circle class="star" cx="181" cy="303" r="1.1" fill="#fff" style="--d:4.4s;animation-delay:-0.4s"/><circle class="star" cx="425" cy="13" r="1.1" fill="#fff" style="--d:2.5s;animation-delay:-0.5s"/><circle class="star" cx="676" cy="301" r="1.3" fill="#fff" style="--d:2.9s;animation-delay:-2.1s"/><circle class="star" cx="824" cy="163" r="1.3" fill="#fff" style="--d:2.0s;animation-delay:-0.2s"/><circle class="star" cx="1101" cy="140" r="1.1" fill="#fff" style="--d:2.5s;animation-delay:-0.1s"/><circle class="star" cx="142" cy="86" r="1.6" fill="#fff" style="--d:4.1s;animation-delay:-0.3s"/><circle class="star" cx="1380" cy="150" r="1.3" fill="#fff" style="--d:4.5s;animation-delay:-1.7s"/><circle class="star" cx="1465" cy="205" r="1.1" fill="#fff" style="--d:3.2s;animation-delay:-1.0s"/><circle class="star" cx="175" cy="53" r="1.1" fill="#fff" style="--d:2.3s;animation-delay:-3.7s"/><circle class="star" cx="1006" cy="175" r="1.1" fill="#fff" style="--d:2.6s;animation-delay:-2.0s"/><circle class="star" cx="285" cy="115" r="1.1" fill="#fff" style="--d:4.5s;animation-delay:-0.1s"/><circle class="star" cx="29" cy="167" r="1.1" fill="#fff" style="--d:3.2s;animation-delay:-1.0s"/><circle class="star" cx="715" cy="217" r="1.6" fill="#fff" style="--d:3.0s;animation-delay:-2.0s"/><circle class="star" cx="1335" cy="130" r="1.6" fill="#fff" style="--d:2.6s;animation-delay:-0.9s"/><circle class="star" cx="367" cy="66" r="1.6" fill="#fff" style="--d:3.8s;animation-delay:-0.6s"/><circle class="star" cx="1583" cy="324" r="1.1" fill="#fff" style="--d:1.8s;animation-delay:-2.5s"/><circle class="star" cx="1408" cy="142" r="1.1" fill="#fff" style="--d:2.0s;animation-delay:-3.4s"/><circle class="star" cx="1393" cy="221" r="1.3" fill="#fff" style="--d:3.4s;animation-delay:-2.8s"/><circle class="star" cx="72" cy="61" r="1.3" fill="#fff" style="--d:3.0s;animation-delay:-1.1s"/><circle class="star" cx="1539" cy="321" r="1.6" fill="#fff" style="--d:2.7s;animation-delay:-0.1s"/><circle class="star" cx="1412" cy="72" r="1.1" fill="#fff" style="--d:1.8s;animation-delay:-1.5s"/><circle class="star" cx="759" cy="166" r="1.1" fill="#fff" style="--d:2.5s;animation-delay:-3.1s"/><circle class="star" cx="145" cy="270" r="1.1" fill="#fff" style="--d:2.9s;animation-delay:-0.2s"/><circle class="star" cx="36" cy="100" r="1.1" fill="#fff" style="--d:2.0s;animation-delay:-3.8s"/><circle class="star" cx="1365" cy="51" r="1.6" fill="#fff" style="--d:3.9s;animation-delay:-2.4s"/></g>
+    <g class="par par-stars"><g id="stars"><circle class="star" cx="518" cy="50" r="1.6" fill="#fff" style="--d:1.9s;animation-delay:-3.3s"/><circle class="star" cx="151" cy="192" r="1.6" fill="#fff" style="--d:2.4s;animation-delay:-0.3s"/><circle class="star" cx="669" cy="79" r="1.6" fill="#fff" style="--d:2.9s;animation-delay:-3.3s"/><circle class="star" cx="198" cy="74" r="1.6" fill="#fff" style="--d:3.4s;animation-delay:-0.2s"/><circle class="star" cx="937" cy="16" r="1.1" fill="#fff" style="--d:1.9s;animation-delay:-3.4s"/><circle class="star" cx="463" cy="48" r="1.1" fill="#fff" style="--d:3.3s;animation-delay:-2.2s"/><circle class="star" cx="1091" cy="34" r="1.6" fill="#fff" style="--d:3.5s;animation-delay:-1.5s"/><circle class="star" cx="876" cy="21" r="1.1" fill="#fff" style="--d:3.5s;animation-delay:-2.0s"/><circle class="star" cx="851" cy="256" r="1.3" fill="#fff" style="--d:3.4s;animation-delay:-1.8s"/><circle class="star" cx="480" cy="262" r="1.6" fill="#fff" style="--d:3.9s;animation-delay:-0.3s"/><circle class="star" cx="480" cy="163" r="1.3" fill="#fff" style="--d:3.8s;animation-delay:-1.2s"/><circle class="star" cx="1568" cy="39" r="1.3" fill="#fff" style="--d:2.2s;animation-delay:-1.4s"/><circle class="star" cx="1493" cy="139" r="1.6" fill="#fff" style="--d:2.0s;animation-delay:-2.2s"/><circle class="star" cx="1263" cy="270" r="1.3" fill="#fff" style="--d:3.7s;animation-delay:-2.4s"/><circle class="star" cx="928" cy="151" r="1.1" fill="#fff" style="--d:4.4s;animation-delay:-1.9s"/><circle class="star" cx="1063" cy="20" r="1.6" fill="#fff" style="--d:2.6s;animation-delay:-2.3s"/><circle class="star" cx="1090" cy="147" r="1.6" fill="#fff" style="--d:2.8s;animation-delay:-2.7s"/><circle class="star" cx="36" cy="152" r="1.1" fill="#fff" style="--d:3.4s;animation-delay:-2.0s"/><circle class="star" cx="349" cy="95" r="1.6" fill="#fff" style="--d:2.5s;animation-delay:-1.6s"/><circle class="star" cx="1394" cy="27" r="1.3" fill="#fff" style="--d:2.9s;animation-delay:-1.1s"/><circle class="star" cx="219" cy="142" r="1.6" fill="#fff" style="--d:2.6s;animation-delay:-1.7s"/><circle class="star" cx="574" cy="292" r="1.1" fill="#fff" style="--d:2.2s;animation-delay:-0.7s"/><circle class="star" cx="371" cy="77" r="1.3" fill="#fff" style="--d:4.0s;animation-delay:-0.7s"/><circle class="star" cx="451" cy="48" r="1.6" fill="#fff" style="--d:2.8s;animation-delay:-2.3s"/><circle class="star" cx="1525" cy="228" r="1.6" fill="#fff" style="--d:4.4s;animation-delay:-2.6s"/><circle class="star" cx="1184" cy="151" r="1.6" fill="#fff" style="--d:4.0s;animation-delay:-1.6s"/><circle class="star" cx="638" cy="34" r="1.6" fill="#fff" style="--d:2.9s;animation-delay:-0.8s"/><circle class="star" cx="1575" cy="145" r="1.1" fill="#fff" style="--d:2.7s;animation-delay:-0.2s"/><circle class="star" cx="0" cy="50" r="1.1" fill="#fff" style="--d:4.4s;animation-delay:-2.5s"/><circle class="star" cx="113" cy="69" r="1.3" fill="#fff" style="--d:2.2s;animation-delay:-1.0s"/><circle class="star" cx="556" cy="120" r="1.1" fill="#fff" style="--d:2.1s;animation-delay:-2.0s"/><circle class="star" cx="1565" cy="159" r="1.3" fill="#fff" style="--d:2.0s;animation-delay:-0.4s"/><circle class="star" cx="548" cy="87" r="1.6" fill="#fff" style="--d:2.2s;animation-delay:-0.1s"/><circle class="star" cx="1522" cy="174" r="1.1" fill="#fff" style="--d:3.7s;animation-delay:-3.7s"/><circle class="star" cx="1213" cy="98" r="1.6" fill="#fff" style="--d:4.1s;animation-delay:-2.8s"/><circle class="star" cx="418" cy="121" r="1.1" fill="#fff" style="--d:2.8s;animation-delay:-0.9s"/><circle class="star" cx="867" cy="166" r="1.6" fill="#fff" style="--d:2.4s;animation-delay:-3.2s"/><circle class="star" cx="1576" cy="281" r="1.1" fill="#fff" style="--d:4.0s;animation-delay:-3.0s"/><circle class="star" cx="363" cy="171" r="1.3" fill="#fff" style="--d:3.8s;animation-delay:-4.0s"/><circle class="star" cx="1264" cy="156" r="1.1" fill="#fff" style="--d:3.7s;animation-delay:-3.8s"/><circle class="star" cx="716" cy="309" r="1.3" fill="#fff" style="--d:4.4s;animation-delay:-1.5s"/><circle class="star" cx="353" cy="75" r="1.1" fill="#fff" style="--d:2.7s;animation-delay:-1.9s"/><circle class="star" cx="1576" cy="201" r="1.1" fill="#fff" style="--d:3.1s;animation-delay:-2.6s"/><circle class="star" cx="1279" cy="28" r="1.6" fill="#fff" style="--d:2.1s;animation-delay:-1.6s"/><circle class="star" cx="1138" cy="66" r="1.1" fill="#fff" style="--d:3.0s;animation-delay:-2.5s"/><circle class="star" cx="139" cy="312" r="1.6" fill="#fff" style="--d:2.9s;animation-delay:-1.6s"/><circle class="star" cx="1515" cy="239" r="1.1" fill="#fff" style="--d:4.5s;animation-delay:-0.1s"/><circle class="star" cx="945" cy="154" r="1.6" fill="#fff" style="--d:2.2s;animation-delay:-3.3s"/><circle class="star" cx="1568" cy="217" r="1.3" fill="#fff" style="--d:2.2s;animation-delay:-2.2s"/><circle class="star" cx="34" cy="264" r="1.6" fill="#fff" style="--d:3.6s;animation-delay:-2.1s"/><circle class="star" cx="1494" cy="143" r="1.1" fill="#fff" style="--d:4.0s;animation-delay:-0.8s"/><circle class="star" cx="403" cy="97" r="1.1" fill="#fff" style="--d:3.9s;animation-delay:-1.3s"/><circle class="star" cx="871" cy="275" r="1.1" fill="#fff" style="--d:4.3s;animation-delay:-1.4s"/><circle class="star" cx="733" cy="193" r="1.6" fill="#fff" style="--d:2.9s;animation-delay:-3.7s"/><circle class="star" cx="803" cy="176" r="1.6" fill="#fff" style="--d:3.2s;animation-delay:-3.5s"/><circle class="star" cx="1242" cy="201" r="1.1" fill="#fff" style="--d:2.3s;animation-delay:-1.9s"/><circle class="star" cx="1160" cy="184" r="1.3" fill="#fff" style="--d:3.6s;animation-delay:-2.1s"/><circle class="star" cx="772" cy="256" r="1.6" fill="#fff" style="--d:2.0s;animation-delay:-0.8s"/><circle class="star" cx="68" cy="32" r="1.3" fill="#fff" style="--d:3.3s;animation-delay:-3.0s"/><circle class="star" cx="1460" cy="146" r="1.6" fill="#fff" style="--d:4.4s;animation-delay:-2.4s"/><circle class="star" cx="319" cy="91" r="1.6" fill="#fff" style="--d:3.2s;animation-delay:-1.9s"/><circle class="star" cx="1506" cy="231" r="1.3" fill="#fff" style="--d:4.3s;animation-delay:-3.6s"/><circle class="star" cx="324" cy="148" r="1.3" fill="#fff" style="--d:2.1s;animation-delay:-1.8s"/><circle class="star" cx="116" cy="79" r="1.1" fill="#fff" style="--d:2.4s;animation-delay:-1.2s"/><circle class="star" cx="196" cy="256" r="1.6" fill="#fff" style="--d:3.5s;animation-delay:-1.5s"/><circle class="star" cx="405" cy="45" r="1.3" fill="#fff" style="--d:2.4s;animation-delay:-3.8s"/><circle class="star" cx="637" cy="161" r="1.6" fill="#fff" style="--d:4.0s;animation-delay:-0.6s"/><circle class="star" cx="690" cy="170" r="1.3" fill="#fff" style="--d:2.9s;animation-delay:-1.4s"/><circle class="star" cx="148" cy="121" r="1.3" fill="#fff" style="--d:3.3s;animation-delay:-1.8s"/><circle class="star" cx="29" cy="109" r="1.6" fill="#fff" style="--d:2.6s;animation-delay:-3.8s"/><circle class="star" cx="181" cy="303" r="1.1" fill="#fff" style="--d:4.4s;animation-delay:-0.4s"/><circle class="star" cx="425" cy="13" r="1.1" fill="#fff" style="--d:2.5s;animation-delay:-0.5s"/><circle class="star" cx="676" cy="301" r="1.3" fill="#fff" style="--d:2.9s;animation-delay:-2.1s"/><circle class="star" cx="824" cy="163" r="1.3" fill="#fff" style="--d:2.0s;animation-delay:-0.2s"/><circle class="star" cx="1101" cy="140" r="1.1" fill="#fff" style="--d:2.5s;animation-delay:-0.1s"/><circle class="star" cx="142" cy="86" r="1.6" fill="#fff" style="--d:4.1s;animation-delay:-0.3s"/><circle class="star" cx="1380" cy="150" r="1.3" fill="#fff" style="--d:4.5s;animation-delay:-1.7s"/><circle class="star" cx="1465" cy="205" r="1.1" fill="#fff" style="--d:3.2s;animation-delay:-1.0s"/><circle class="star" cx="175" cy="53" r="1.1" fill="#fff" style="--d:2.3s;animation-delay:-3.7s"/><circle class="star" cx="1006" cy="175" r="1.1" fill="#fff" style="--d:2.6s;animation-delay:-2.0s"/><circle class="star" cx="285" cy="115" r="1.1" fill="#fff" style="--d:4.5s;animation-delay:-0.1s"/><circle class="star" cx="29" cy="167" r="1.1" fill="#fff" style="--d:3.2s;animation-delay:-1.0s"/><circle class="star" cx="715" cy="217" r="1.6" fill="#fff" style="--d:3.0s;animation-delay:-2.0s"/><circle class="star" cx="1335" cy="130" r="1.6" fill="#fff" style="--d:2.6s;animation-delay:-0.9s"/><circle class="star" cx="367" cy="66" r="1.6" fill="#fff" style="--d:3.8s;animation-delay:-0.6s"/><circle class="star" cx="1583" cy="324" r="1.1" fill="#fff" style="--d:1.8s;animation-delay:-2.5s"/><circle class="star" cx="1408" cy="142" r="1.1" fill="#fff" style="--d:2.0s;animation-delay:-3.4s"/><circle class="star" cx="1393" cy="221" r="1.3" fill="#fff" style="--d:3.4s;animation-delay:-2.8s"/><circle class="star" cx="72" cy="61" r="1.3" fill="#fff" style="--d:3.0s;animation-delay:-1.1s"/><circle class="star" cx="1539" cy="321" r="1.6" fill="#fff" style="--d:2.7s;animation-delay:-0.1s"/><circle class="star" cx="1412" cy="72" r="1.1" fill="#fff" style="--d:1.8s;animation-delay:-1.5s"/><circle class="star" cx="759" cy="166" r="1.1" fill="#fff" style="--d:2.5s;animation-delay:-3.1s"/><circle class="star" cx="145" cy="270" r="1.1" fill="#fff" style="--d:2.9s;animation-delay:-0.2s"/><circle class="star" cx="36" cy="100" r="1.1" fill="#fff" style="--d:2.0s;animation-delay:-3.8s"/><circle class="star" cx="1365" cy="51" r="1.6" fill="#fff" style="--d:3.9s;animation-delay:-2.4s"/></g></g>
     <g clip-path="url(#above)">
       <circle class="glow in" cx="1060" cy="560" r="420" fill="url(#glowg)"/>
-      <g class="sun in"><circle cx="1060" cy="560" r="215" fill="url(#sunfill)" mask="url(#stripes)"/></g>
+      <g class="par par-sun"><g class="sun in"><circle cx="1060" cy="560" r="215" fill="url(#sunfill)" mask="url(#stripes)"/></g></g>
     </g>
     <rect y="560" width="1600" height="340" fill="url(#sea)"/>
     <rect y="532" width="1600" height="50" fill="url(#haze)"/>
     <rect class="line in" x="0" y="559" width="1600" height="2" fill="#FFB3C8" opacity=".55"/>
     <g class="sea-lines in"><rect class="ripple" x="834.2" y="568.0" width="451.5" height="2.4" rx="1.5" fill="#FF78A0" opacity="0.67" style="--d:3.0s"/><rect class="ripple" x="845.5" y="577.0" width="428.9" height="2.7" rx="1.5" fill="#FF78A0" opacity="0.62" style="--d:3.7s"/><rect class="ripple" x="856.8" y="590.0" width="406.4" height="3.0" rx="1.5" fill="#FF78A0" opacity="0.58" style="--d:4.4s"/><rect class="ripple" x="868.1" y="607.0" width="383.8" height="3.3" rx="1.5" fill="#FF78A0" opacity="0.54" style="--d:5.1s"/><rect class="ripple" x="879.4" y="628.0" width="361.2" height="3.6" rx="1.5" fill="#FF78A0" opacity="0.49" style="--d:3.0s"/><rect class="ripple" x="890.7" y="653.0" width="338.6" height="3.9" rx="1.5" fill="#FF78A0" opacity="0.45" style="--d:3.7s"/><rect class="ripple" x="902.0" y="682.0" width="316.0" height="4.2" rx="1.5" fill="#FF78A0" opacity="0.41" style="--d:4.4s"/><rect class="ripple" x="913.3" y="715.0" width="293.5" height="4.5" rx="1.5" fill="#FF78A0" opacity="0.36" style="--d:5.1s"/><rect class="ripple" x="924.5" y="752.0" width="270.9" height="4.8" rx="1.5" fill="#FF78A0" opacity="0.32" style="--d:3.0s"/><rect class="ripple" x="935.8" y="793.0" width="248.3" height="5.1" rx="1.5" fill="#FF78A0" opacity="0.28" style="--d:3.7s"/><rect class="ripple" x="947.1" y="838.0" width="225.8" height="5.4" rx="1.5" fill="#FF78A0" opacity="0.24" style="--d:4.4s"/><rect class="ripple" x="958.4" y="887.0" width="203.2" height="5.7" rx="1.5" fill="#FF78A0" opacity="0.19" style="--d:5.1s"/><rect class="ripple" x="969.7" y="940.0" width="180.6" height="6.0" rx="1.5" fill="#FF78A0" opacity="0.15" style="--d:3.0s"/><rect class="ripple" x="981.0" y="997.0" width="158.0" height="6.3" rx="1.5" fill="#FF78A0" opacity="0.11" style="--d:3.7s"/></g>
-    <path class="isle in" d="M1110.0 568.0 L1127.2 560.0 L1144.3 555.8 L1161.5 552.4 L1178.7 549.4 L1195.8 546.9 L1213.0 544.6 L1230.2 542.6 L1247.3 540.8 L1264.5 539.2 L1281.7 537.8 L1298.8 536.7 L1316.0 535.7 L1333.2 534.9 L1350.3 534.4 L1367.5 534.0 L1384.7 533.8 L1401.8 533.9 L1419.0 534.1 L1436.2 534.5 L1453.3 535.1 L1470.5 536.0 L1487.7 537.0 L1504.8 538.3 L1522.0 539.8 L1539.2 541.5 L1556.3 543.6 L1573.5 546.0 L1590.7 548.8 L1607.8 552.5 L1625.0 560.0 L1625 578 L1110 578Z" fill="#0C0618"/>
+    <path class="isle in par par-palms" d="M1110.0 568.0 L1127.2 560.0 L1144.3 555.8 L1161.5 552.4 L1178.7 549.4 L1195.8 546.9 L1213.0 544.6 L1230.2 542.6 L1247.3 540.8 L1264.5 539.2 L1281.7 537.8 L1298.8 536.7 L1316.0 535.7 L1333.2 534.9 L1350.3 534.4 L1367.5 534.0 L1384.7 533.8 L1401.8 533.9 L1419.0 534.1 L1436.2 534.5 L1453.3 535.1 L1470.5 536.0 L1487.7 537.0 L1504.8 538.3 L1522.0 539.8 L1539.2 541.5 L1556.3 543.6 L1573.5 546.0 L1590.7 548.8 L1607.8 552.5 L1625.0 560.0 L1625 578 L1110 578Z" fill="#0C0618"/>
+    <g class="par par-palms">
     <g class="grow a" style="transform-origin:1490px 556px"><g class="sway" style="transform-origin:1490px 556px"><use href="#palm" transform="translate(1490 556) scale(4.0)"/></g></g>
     <g class="grow b" style="transform-origin:1352px 560px"><g class="sway b" style="transform-origin:1352px 560px"><use href="#palm" transform="translate(1352 560) scale(-2.7 2.7)"/></g></g>
     <g class="grow c" style="transform-origin:1576px 558px"><g class="sway c" style="transform-origin:1576px 558px"><use href="#palm" transform="translate(1576 558) scale(4.7)"/></g></g>
+    </g>
     <rect id="readbg" width="1600" height="900" fill="url(#read)"/>
     <rect y="780" width="1600" height="120" fill="url(#foot)"/>
   </svg>
@@ -235,12 +323,18 @@ footer p { margin: 0 0 6px; max-width: 80ch; }
 </header>
 
 <main>
+  <section class="stats wrap" id="numeros" aria-label="O projeto em números" hidden>
+    <div class="stat" data-reveal><b data-count="0" id="n-downloads">0</b><span>downloads do launcher</span></div>
+    <div class="stat" data-reveal style="--d:.12s"><b data-count="0" id="n-versoes">0</b><span>versões publicadas</span></div>
+    <div class="stat" data-reveal style="--d:.24s"><b id="n-ultima">v1</b><span id="n-ultima-txt">versão mais recente</span></div>
+  </section>
+
   <section class="features wrap" aria-labelledby="f-titulo">
-    <h2 id="f-titulo">Tudo o que o jogo pede, num lugar só</h2>
-    <p class="lead">O VILAUNCHER cuida da parte chata: pastas, versões, correções de driver e configurações. Você só aperta JOGAR.</p>
+    <h2 id="f-titulo" data-reveal>Tudo o que o jogo pede, num lugar só</h2>
+    <p class="lead" data-reveal style="--d:.1s">O VILAUNCHER cuida da parte chata: pastas, versões, correções de driver e configurações. Você só aperta JOGAR.</p>
 
     <div class="row" style="margin-top:70px">
-      <div class="copy">
+      <div class="copy" data-reveal>
         <h3>Jogar sem configurar nada</h3>
         <p>Na primeira vez, ele procura o jogo e o LarpCity no seu PC sozinho. Se faltar o LarpCity, baixa e instala.</p>
         <ul>
@@ -250,14 +344,14 @@ footer p { margin: 0 0 6px; max-width: 80ch; }
           <li>Faz backup dos saves antes de jogar e de atualizar</li>
         </ul>
       </div>
-      <figure class="window" style="margin:0">
+      <figure class="window" data-reveal style="margin:0;--d:.15s">
         <div class="bar"><span>VILAUNCHER</span><i></i><i class="max"></i><i class="x"></i></div>
         <img src="/img/jogar.webp" width="1180" height="720" loading="lazy" alt="Aba Jogar do VILAUNCHER mostrando o resumo da última sessão: 118 fps de média numa RTX 3080 Ti, com o botão JOGAR embaixo.">
       </figure>
     </div>
 
     <div class="row">
-      <div class="copy">
+      <div class="copy" data-reveal>
         <h3>Gráficos certos para a sua placa</h3>
         <p>Um botão escolhe upscaler, modo, geração de quadros e texturas pela sua placa e pela memória de vídeo. As opções que ela não aguenta nem aparecem.</p>
         <ul>
@@ -266,14 +360,14 @@ footer p { margin: 0 0 6px; max-width: 80ch; }
           <li>Grava no mesmo arquivo do menu F10 do jogo</li>
         </ul>
       </div>
-      <figure class="window" style="margin:0">
+      <figure class="window" data-reveal style="margin:0;--d:.15s">
         <div class="bar"><span>VILAUNCHER</span><i></i><i class="max"></i><i class="x"></i></div>
         <img src="/img/graficos.webp" width="1180" height="720" loading="lazy" alt="Quadro Gráficos do VILAUNCHER com upscaler DLSS no modo Equilibrado, geração de quadros 2x pelo FSR e o botão Recomendado para o meu PC.">
       </figure>
     </div>
 
     <div class="row">
-      <div class="copy">
+      <div class="copy" data-reveal>
         <h3>FPS e placa de vídeo à vista</h3>
         <p>Com o jogo aberto, o launcher mostra o FPS, a temperatura e o uso da placa, a VRAM, a RAM e o processador. Ao fechar, guarda o resumo da sessão.</p>
         <ul>
@@ -282,7 +376,7 @@ footer p { margin: 0 0 6px; max-width: 80ch; }
           <li>Diagnóstico em português quando o jogo fecha com erro</li>
         </ul>
       </div>
-      <figure class="window" style="margin:0">
+      <figure class="window" data-reveal style="margin:0;--d:.15s">
         <div class="bar"><span>VILAUNCHER</span><i></i><i class="max"></i><i class="x"></i></div>
         <img src="/img/aovivo.webp" width="1180" height="720" loading="lazy" alt="Painel Ao vivo do VILAUNCHER: 87 fps, RTX 3080 Ti a 95% de uso e 73 °C, VRAM em 9,6 de 12 GB e RAM em 18,4 de 32 GB.">
       </figure>
@@ -290,35 +384,73 @@ footer p { margin: 0 0 6px; max-width: 80ch; }
   </section>
 
   <section class="start wrap" aria-labelledby="c-titulo">
-    <h2 id="c-titulo">Começar leva três passos</h2>
+    <h2 id="c-titulo" data-reveal>Começar leva três passos</h2>
     <ol class="steps">
-      <li><h3>Baixe e abra</h3><p>Não precisa instalar: é um <code>.exe</code> só. Ele pode criar atalhos na Área de Trabalho e no Menu Iniciar.</p></li>
-      <li><h3>Aponte o jogo</h3><p>Clique em Procurar no PC. Ele acha a sua cópia do jogo e o LarpCity, ou baixa o LarpCity se faltar.</p></li>
-      <li><h3>Aperte JOGAR</h3><p>Na primeira vez o LarpCity compila os shaders. Os controles respondem quando o contador chega a 100%.</p></li>
+      <li data-reveal><h3>Baixe e abra</h3><p>Não precisa instalar: é um <code>.exe</code> só. Ele pode criar atalhos na Área de Trabalho e no Menu Iniciar.</p></li>
+      <li data-reveal style="--d:.14s"><h3>Aponte o jogo</h3><p>Clique em Procurar no PC. Ele acha a sua cópia do jogo e o LarpCity, ou baixa o LarpCity se faltar.</p></li>
+      <li data-reveal style="--d:.28s"><h3>Aperte JOGAR</h3><p>Na primeira vez o LarpCity compila os shaders. Os controles respondem quando o contador chega a 100%.</p></li>
     </ol>
   </section>
 
   <section class="trust" aria-labelledby="t-titulo">
     <div class="wrap">
-      <h2 id="t-titulo">Feito para você confiar</h2>
+      <h2 id="t-titulo" data-reveal>Feito para você confiar</h2>
       <div class="grid">
-        <div><h3>Código aberto</h3><p>Todo o código está no GitHub, sob a GPL-3.0. O <code>.exe</code> de cada versão é compilado pelo próprio GitHub, a partir desse código.</p></div>
-        <div><h3>Downloads conferidos</h3><p>O LarpCity vem só das releases oficiais e só é instalado se o SHA-256 bater com o publicado. Cada versão do launcher traz o seu SHA-256.</p></div>
-        <div><h3>Sem arquivos do jogo</h3><p>O VILAUNCHER não contém nem baixa arquivos do jogo, nem DLLs da NVIDIA. Você usa a sua própria cópia.</p></div>
+        <div data-reveal><h3>Código aberto</h3><p>Todo o código está no GitHub, sob a GPL-3.0. O <code>.exe</code> de cada versão é compilado pelo próprio GitHub, a partir desse código.</p></div>
+        <div data-reveal style="--d:.12s"><h3>Downloads conferidos</h3><p>O LarpCity vem só das releases oficiais e só é instalado se o SHA-256 bater com o publicado. Cada versão do launcher traz o seu SHA-256.</p></div>
+        <div data-reveal style="--d:.24s"><h3>Sem arquivos do jogo</h3><p>O VILAUNCHER não contém nem baixa arquivos do jogo, nem DLLs da NVIDIA. Você usa a sua própria cópia.</p></div>
       </div>
     </div>
   </section>
 
+  <section class="news wrap" id="novidades" aria-labelledby="n-titulo" hidden>
+    <h2 id="n-titulo" data-reveal>O que mudou nas últimas versões</h2>
+    <ol id="news-list"></ol>
+  </section>
+
   <section class="faq wrap" aria-labelledby="q-titulo">
-    <h2 id="q-titulo">Dúvidas</h2>
+    <h2 id="q-titulo" data-reveal>Dúvidas</h2>
     <details><summary>O Windows disse que o app é de um editor desconhecido</summary><p>O VILAUNCHER ainda não tem assinatura digital paga. Clique em Mais informações e depois em Executar assim mesmo. Se quiser conferir o arquivo, compare o SHA-256 dele com o <code>SHA256.txt</code> da release.</p></details>
     <details><summary>Funciona com placa AMD?</summary><p>Funciona. Numa Radeon o launcher escolhe a versão AMD do LarpCity e usa FSR no lugar do DLSS. Ele também instala e abre o larp-amd, o fork da comunidade feito para RX 6000, 7000 e 9000, numa pasta separada, com as opções dele (correção de travamento, largura de onda, Anti-Lag 2). Placas integradas (Intel UHD, Radeon Graphics) ficam abaixo do mínimo, e ele avisa.</p></details>
     <details><summary>Meu jogo fecha logo ao abrir</summary><p>Ao fechar com erro, o launcher abre um diagnóstico com a causa provável e o que fazer, lido dos logs do LarpCity. A aba Verificação também aponta arquivos faltando e correções de driver.</p></details>
     <details><summary>Preciso de alguma conta ou internet?</summary><p>Não precisa de conta. A internet só é usada para baixar e atualizar o LarpCity.</p></details>
   </section>
 
+  <section class="feedback wrap" id="feedback" aria-labelledby="fb-titulo">
+    <div data-reveal>
+      <h2 id="fb-titulo">Conta pra gente</h2>
+      <p class="lead">Achou um bug, teve uma ideia ou quer dizer como rodou no seu PC? Cada mensagem é lida e ajuda a decidir o que vem na próxima versão.</p>
+    </div>
+    <form class="fb" id="fb" data-reveal style="--d:.12s" novalidate>
+      <fieldset>
+        <legend>Sobre o quê?</legend>
+        <div class="kinds">
+          <input type="radio" name="tipo" id="t-ideia" value="Ideia" checked><label for="t-ideia">Ideia</label>
+          <input type="radio" name="tipo" id="t-bug" value="Bug"><label for="t-bug">Bug</label>
+          <input type="radio" name="tipo" id="t-desempenho" value="Desempenho"><label for="t-desempenho">Desempenho</label>
+          <input type="radio" name="tipo" id="t-elogio" value="Elogio"><label for="t-elogio">Elogio</label>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Sua nota para o launcher</legend>
+        <div class="stars"><input type="radio" name="nota" id="nota5" value="5"><label for="nota5" title="5 de 5"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2.6l2.9 6.1 6.6.8-4.9 4.6 1.3 6.6L12 17.5l-5.9 3.2 1.3-6.6L2.5 9.5l6.6-.8z"/></svg><span class="sr">5 de 5</span></label><input type="radio" name="nota" id="nota4" value="4"><label for="nota4" title="4 de 5"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2.6l2.9 6.1 6.6.8-4.9 4.6 1.3 6.6L12 17.5l-5.9 3.2 1.3-6.6L2.5 9.5l6.6-.8z"/></svg><span class="sr">4 de 5</span></label><input type="radio" name="nota" id="nota3" value="3"><label for="nota3" title="3 de 5"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2.6l2.9 6.1 6.6.8-4.9 4.6 1.3 6.6L12 17.5l-5.9 3.2 1.3-6.6L2.5 9.5l6.6-.8z"/></svg><span class="sr">3 de 5</span></label><input type="radio" name="nota" id="nota2" value="2"><label for="nota2" title="2 de 5"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2.6l2.9 6.1 6.6.8-4.9 4.6 1.3 6.6L12 17.5l-5.9 3.2 1.3-6.6L2.5 9.5l6.6-.8z"/></svg><span class="sr">2 de 5</span></label><input type="radio" name="nota" id="nota1" value="1"><label for="nota1" title="1 de 5"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2.6l2.9 6.1 6.6.8-4.9 4.6 1.3 6.6L12 17.5l-5.9 3.2 1.3-6.6L2.5 9.5l6.6-.8z"/></svg><span class="sr">1 de 5</span></label></div>
+      </fieldset>
+      <div>
+        <label for="fb-msg">Mensagem</label>
+        <textarea id="fb-msg" name="mensagem" required placeholder="O que aconteceu, o que você queria que ele fizesse, ou o que mais gostou."></textarea>
+      </div>
+      <div>
+        <label for="fb-pc">Placa de vídeo e processador (opcional)</label>
+        <input type="text" id="fb-pc" name="pc" placeholder="Ex.: RTX 3060 12 GB, Ryzen 5 5600" autocomplete="off">
+      </div>
+      <button class="send" type="submit">Enviar feedback</button>
+      <p class="fb-note" id="fb-note">Abre o GitHub do VILAUNCHER com a mensagem pronta numa nova aba. Lá é só confirmar (precisa de uma conta no GitHub).</p>
+      <div class="fb-done" role="status" id="fb-done">Valeu! A mensagem foi aberta no GitHub. Confirme por lá para ela chegar.</div>
+    </form>
+  </section>
+
   <section class="final wrap">
-    <h2>Pronto para jogar?</h2>
+    <h2 data-reveal>Pronto para jogar?</h2>
     <a class="play" href="https://github.com/felipeandrade08/vilauncher/releases/latest/download/VILAUNCHER.exe"><b>BAIXAR</b><small class="play-sub2">Grátis, para Windows 10 e 11</small></a>
   </section>
 </main>
@@ -351,6 +483,137 @@ footer p { margin: 0 0 6px; max-width: 80ch; }
     setTimeout(function () { root.classList.add("done"); root.classList.remove("intro"); }, 4300);
   }
 
+  root.classList.add("js");
+  var REPO = "felipeandrade08/vilauncher";
+  // Onde o feedback vai: null = abre uma issue pronta no GitHub.
+  // Para receber sem precisar de conta no GitHub, aponte para um endpoint que aceite POST JSON.
+  var FEEDBACK_ENDPOINT = null;
+
+  // ---- parallax do por do sol ao rolar
+  var hero = document.querySelector(".hero");
+  var ticking = false;
+  function onScroll() {
+    if (ticking || reduce) return;
+    ticking = true;
+    requestAnimationFrame(function () {
+      var p = Math.min(1, Math.max(0, window.scrollY / (hero.offsetHeight || 1)));
+      hero.style.setProperty("--p", p.toFixed(4));
+      ticking = false;
+    });
+  }
+  window.addEventListener("scroll", onScroll, { passive: true });
+
+  // ---- revelar ao rolar
+  var reveals = document.querySelectorAll("[data-reveal]");
+  if ("IntersectionObserver" in window && !reduce) {
+    var io = new IntersectionObserver(function (es) {
+      es.forEach(function (e) { if (e.isIntersecting) { e.target.classList.add("on"); io.unobserve(e.target); if (e.target.querySelector("[data-count]")) countUp(e.target); } });
+    }, { rootMargin: "0px 0px -12% 0px", threshold: .12 });
+    reveals.forEach(function (el) { io.observe(el); });
+  } else {
+    reveals.forEach(function (el) { el.classList.add("on"); });
+  }
+
+  // ---- prints que se inclinam com o mouse
+  document.querySelectorAll(".window").forEach(function (w) {
+    if (reduce || !window.matchMedia("(hover: hover)").matches) return;
+    w.addEventListener("pointermove", function (e) {
+      var r = w.getBoundingClientRect();
+      var x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+      w.classList.add("tilting");
+      w.style.setProperty("--ty", ((x - .5) * 9).toFixed(2) + "deg");
+      w.style.setProperty("--tx", ((.5 - y) * 7).toFixed(2) + "deg");
+      w.style.setProperty("--gx", (x * 100).toFixed(1) + "%");
+      w.style.setProperty("--gy", (y * 100).toFixed(1) + "%");
+    });
+    w.addEventListener("pointerleave", function () {
+      w.classList.remove("tilting");
+      w.style.setProperty("--ty", "0deg"); w.style.setProperty("--tx", "0deg");
+    });
+  });
+
+  // ---- numeros que contam ate o valor
+  function fmt(n) { return Math.round(n).toLocaleString("pt-BR"); }
+  function countUp(scope) {
+    scope.querySelectorAll("[data-count]").forEach(function (el) {
+      var to = +el.getAttribute("data-count") || 0;
+      if (reduce || to < 2) { el.textContent = fmt(to); return; }
+      var t0 = performance.now(), dur = 1600;
+      (function step(t) {
+        var k = Math.min(1, (t - t0) / dur), e = 1 - Math.pow(1 - k, 4);
+        el.textContent = fmt(to * e);
+        if (k < 1) requestAnimationFrame(step);
+      })(t0);
+    });
+  }
+
+  // ---- feedback
+  var form = document.getElementById("fb");
+  form.addEventListener("submit", function (e) {
+    e.preventDefault();
+    var msg = form.mensagem.value.trim();
+    if (!msg) { form.mensagem.focus(); form.mensagem.setAttribute("aria-invalid", "true"); return; }
+    form.mensagem.removeAttribute("aria-invalid");
+    var tipo = (form.querySelector("input[name=tipo]:checked") || {}).value || "Ideia";
+    var nota = (form.querySelector("input[name=nota]:checked") || {}).value;
+    var pc = form.pc.value.trim();
+    var data = { tipo: tipo, nota: nota ? +nota : null, mensagem: msg, pc: pc || null, pagina: location.href };
+    function done() { form.classList.add("sent"); }
+    if (FEEDBACK_ENDPOINT) {
+      fetch(FEEDBACK_ENDPOINT, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) })
+        .then(function (r) { if (!r.ok) throw r.status; document.getElementById("fb-done").textContent = "Valeu! Recebemos o seu feedback."; done(); })
+        .catch(function () { document.getElementById("fb-done").textContent = "Não deu para enviar agora. Tente de novo em instantes."; done(); });
+      return;
+    }
+    var title = "[Feedback] " + tipo + (nota ? " (nota " + nota + " de 5)" : "");
+    var body = msg + "\n\n---\n" + (nota ? "Nota: " + nota + " de 5\n" : "") + (pc ? "PC: " + pc + "\n" : "") + "Enviado pela página de download.";
+    var url = "https://github.com/" + REPO + "/issues/new?title=" + encodeURIComponent(title) + "&body=" + encodeURIComponent(body) + "&labels=feedback";
+    window.open(url, "_blank", "noopener");
+    done();
+  });
+  if (FEEDBACK_ENDPOINT) document.getElementById("fb-note").textContent = "Não precisa de conta. Só lemos o que você escrever aqui.";
+
+  function esc(t) { var d = document.createElement("div"); d.textContent = t; return d.innerHTML; }
+  function dateBR(iso) { return new Date(iso).toLocaleDateString("pt-BR", { day: "numeric", month: "long" }); }
+  // primeira linha de texto das notas (sem o markdown)
+  function gist(body) {
+    var lines = String(body || "").split(/\r?\n/).map(function (l) { return l.replace(/^[#>*\-\s]+/, "").replace(/\*\*/g, "").replace(/`/g, "").trim(); })
+      .filter(function (l) { return l && !/^o que mudou$/i.test(l) && !/^como usar$/i.test(l) && l.length > 25; });
+    var t = lines[0] || ""; return t.length > 170 ? t.slice(0, 167).replace(/\s+\S*$/, "") + "…" : t;
+  }
+
+  // ---- numeros e novidades (todas as releases)
+  fetch("https://api.github.com/repos/" + REPO + "/releases?per_page=100")
+    .then(function (r) { return r.ok ? r.json() : Promise.reject(r.status); })
+    .then(function (list) {
+      list = list.filter(function (r) { return !r.draft; });
+      if (!list.length) return;
+      var dl = 0;
+      list.forEach(function (r) { (r.assets || []).forEach(function (a) { if (/^VILAUNCHER/i.test(a.name)) dl += a.download_count || 0; }); });
+      var stats = document.getElementById("numeros");
+      document.getElementById("n-downloads").setAttribute("data-count", dl);
+      document.getElementById("n-versoes").setAttribute("data-count", list.length);
+      document.getElementById("n-ultima").textContent = list[0].tag_name;
+      document.getElementById("n-ultima-txt").textContent = "versão mais recente, de " + dateBR(list[0].published_at);
+      stats.hidden = false;
+      if (reduce || !("IntersectionObserver" in window)) countUp(stats);
+      else stats.querySelectorAll("[data-reveal]").forEach(function (el) { if (el.classList.contains("on")) countUp(el); else io.observe(el); });
+      var meta = document.getElementById("meta");
+      if (dl > 0) meta.insertAdjacentHTML("afterbegin", "Baixado " + fmt(dl) + (dl === 1 ? " vez. " : " vezes. "));
+
+      var ol = document.getElementById("news-list");
+      list.slice(0, 4).forEach(function (r, i) {
+        var li = document.createElement("li");
+        li.setAttribute("data-reveal", ""); li.style.setProperty("--d", (i * .1) + "s");
+        li.innerHTML = '<h3><a href="' + r.html_url + '">' + esc(r.name || r.tag_name) + '</a></h3><p>' + esc(dateBR(r.published_at)) + (gist(r.body) ? ". " + esc(gist(r.body)) : "") + "</p>";
+        ol.appendChild(li);
+        if (io && !reduce) io.observe(li); else li.classList.add("on");
+      });
+      document.getElementById("novidades").hidden = false;
+      var h = document.getElementById("n-titulo"); if (io && !reduce) io.observe(h); else h.classList.add("on");
+    })
+    .catch(function () { /* sem rede: a pagina fica sem os numeros */ });
+
   // versao, data e tamanho da ultima release
   fetch("https://api.github.com/repos/felipeandrade08/vilauncher/releases/latest")
     .then(function (r) { return r.ok ? r.json() : Promise.reject(r.status); })
@@ -366,7 +629,9 @@ footer p { margin: 0 0 6px; max-width: 80ch; }
       var bits = [];
       if (d) bits.push("Publicada em " + d);
       if (mb) bits.push(mb);
-      document.getElementById("meta").innerHTML = (bits.length ? bits.join(", ") + ". " : "") +
+      var meta = document.getElementById("meta");
+      var keep = (meta.textContent.match(/^Baixado [^.]+\. /) || [""])[0];
+      meta.innerHTML = keep + (bits.length ? bits.join(", ") + ". " : "") +
         'Notas e SHA-256 no <a href="' + rel.html_url + '">GitHub</a>. Código aberto (GPL-3.0).';
     })
     .catch(function () { /* fica o texto padrao */ });
