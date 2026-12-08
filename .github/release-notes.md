@@ -1,16 +1,15 @@
 ## O que mudou
 
-**Hardware do PC**
-- Novo quadro **Seu PC** em Ajustes: placa de vídeo (com versão do driver), outras placas, processador, memória RAM, monitor (resolução e Hz) e versão do Windows.
-- Classificação do PC para o LarpCity: Abaixo do mínimo, No limite, Bom ou Ótimo.
-- Botão **Copiar especificações**, para colar quando for pedir ajuda. As especificações também entram no "Copiar detalhes" quando o jogo fecha com erro.
+**Gráficos (Ajustes → Gráficos)**
+- Novo quadro com as opções de imagem do LarpCity: upscaler (DLSS, FSR ou DittoSR), modo (nativo a ultra desempenho), geração de quadros (2x a 6x), gerador (DLSS, FSR, MVFG ou DittoSR), NVIDIA Reflex e detalhe de textura.
+- Botão **Recomendado para o meu PC**: escolhe tudo pela placa e pela memória de vídeo, seguindo a tabela oficial do LarpCity.
+- Só libera o que a placa suporta: DLSS só em RTX; geração DLSS nativa em RTX 40 (até 2x) e RTX 50 (até 4x); FSR e DittoSR geram até 2x; MVFG funciona em qualquer placa até 6x.
+- **MFG Unlocker**: liga a geração DLSS de 3x a 6x nas RTX 40/50 e, nas RTX 20/30, a geração DLSS com os arquivos do unlocker e do Streamline. O launcher procura esses arquivos e diz o que falta.
+- Grava no `settings.ini` do jogo, o mesmo do menu F10: dá para continuar ajustando tudo dentro do jogo. O resto do arquivo e os comentários ficam como estão.
+- A aba Jogar mostra um resumo (ex.: "DLSS Equilibrado · Geração 2x (FSR)"), e a Verificação avisa quando a combinação escolhida não roda na placa.
 
-**Placa de vídeo**
-- Reconhece placa **integrada** (Intel UHD/Iris/Arc integrada, AMD Radeon Graphics/Vega/780M) e avisa com clareza que o LarpCity precisa de uma placa dedicada.
-- Em notebooks com duas placas, a dedicada sempre vem primeiro, mesmo quando a integrada reserva muita memória.
-- Memória abaixo de 1 GB aparece em MB (antes aparecia "0 GB").
-- Versão do driver NVIDIA no formato da NVIDIA (ex.: 566.36) e do AMD Adrenalin (ex.: 24.12.1).
-- O chip da placa no rodapé leva para o quadro Seu PC.
+**Correção**
+- Botões em linhas que quebram (Pastas e ferramentas, por exemplo) ficavam espremidos e deixavam a coluna mais larga. Corrigido.
 
 ## Como usar
 

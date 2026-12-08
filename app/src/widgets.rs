@@ -76,17 +76,19 @@ const IDLE: Look = Look {
 /// Desenha um botao com as cores de `look` em cada estado,
 /// mantendo o retorno visual de mouse em cima e clique.
 pub fn styled(ui: &mut Ui, look: Look, radius: u8, b: egui::Button) -> Response {
-    ui.scope(|ui| {
-        let w = &mut ui.visuals_mut().widgets;
-        for (v, fill, stroke) in [(&mut w.inactive, look.fill, look.stroke), (&mut w.hovered, look.hover, look.hover_stroke), (&mut w.active, look.press, look.hover_stroke)] {
-            v.weak_bg_fill = fill;
-            v.bg_fill = fill;
-            v.bg_stroke = Stroke::new(1.0, stroke);
-            v.corner_radius = CornerRadius::same(radius);
-        }
-        ui.add(b)
-    })
-    .inner
+    // Troca as cores so durante este botao e devolve depois. Sem `ui.scope`:
+    // um Ui filho nao quebra linha em `horizontal_wrapped` e espreme o botao.
+    let saved = ui.visuals().widgets.clone();
+    let w = &mut ui.visuals_mut().widgets;
+    for (v, fill, stroke) in [(&mut w.inactive, look.fill, look.stroke), (&mut w.hovered, look.hover, look.hover_stroke), (&mut w.active, look.press, look.hover_stroke)] {
+        v.weak_bg_fill = fill;
+        v.bg_fill = fill;
+        v.bg_stroke = Stroke::new(1.0, stroke);
+        v.corner_radius = CornerRadius::same(radius);
+    }
+    let r = ui.add(b);
+    ui.visuals_mut().widgets = saved;
+    r
 }
 
 /// Grupo de opcoes exclusivas em formato de pilulas.
@@ -116,11 +118,11 @@ pub fn button(ui: &mut Ui, label: &str) -> Response {
 
 /// Botao secundario pequeno (para listas: Usar, Restaurar, Parar).
 pub fn small_button(ui: &mut Ui, label: &str) -> Response {
-    ui.scope(|ui| {
-        ui.spacing_mut().button_padding = vec2(10.0, 3.0);
-        styled(ui, SECONDARY, 8, egui::Button::new(RichText::new(label).size(13.0)).min_size(vec2(0.0, 24.0)))
-    })
-    .inner
+    let saved = ui.spacing().button_padding;
+    ui.spacing_mut().button_padding = vec2(10.0, 3.0);
+    let r = styled(ui, SECONDARY, 8, egui::Button::new(RichText::new(label).size(13.0)).min_size(vec2(0.0, 24.0)));
+    ui.spacing_mut().button_padding = saved;
+    r
 }
 
 /// Botao de destaque (rosa).

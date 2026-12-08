@@ -42,6 +42,10 @@ pub fn plan(rt: &Runtime, game_dir: &Path, s: &Settings, console: Console) -> Pl
         ("LARP_SHADER_REPLACE".into(), p(rt.bin().join("shader-replace"))),
         ("LARP_DISPLAY_MODE".into(), if s.borderless { "borderless" } else { "windowed" }.into()),
     ];
+    if s.mfg_unlocker {
+        // Desligado no launcher: nao mexe, vale o que estiver no menu F10.
+        env.push(("LARP_MFG_UNLOCKER".into(), "1".into()));
+    }
     let mut remove_env = vec!["LARP_CONTROLS_INI", "LARP_MOUSE_CAMERA", "LARP_VEHICLE_AUTO_CENTER", "LARP_DS_TRIGGERS"];
     let mut set = |k: &str, v: &str| env.push((k.into(), v.into()));
     match s.input {
@@ -121,6 +125,11 @@ mod tests {
         assert!(!pl.remove_env.contains(&"LARP_DS_TRIGGERS"));
         // LARP_LOG e um filtro de log do larp: o launcher nunca deve mexer nele
         assert!(get("LARP_LOG").is_none());
+        assert!(get("LARP_MFG_UNLOCKER").is_none());
+        s.mfg_unlocker = true;
+        let pl = plan(&rt, Path::new("D:/GTA"), &s, Console::SeriesS);
+        assert_eq!(pl.env.iter().find(|(k, _)| k == "LARP_MFG_UNLOCKER").map(|(_, v)| v.as_str()), Some("1"));
+        s.mfg_unlocker = false;
 
         s.skip_intro = false;
         s.stream_budget = None;

@@ -5,6 +5,7 @@
 pub mod backup;
 pub mod diagnose;
 pub mod gpu;
+pub mod graphics;
 pub mod hw;
 pub mod launch;
 pub mod scan;

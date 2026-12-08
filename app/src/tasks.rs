@@ -64,6 +64,7 @@ pub fn start_checks(ctx: &egui::Context, out: Shared<Option<Vec<Check>>>, busy: 
         };
         let pref = valid_rt.and_then(|r| winutil::gpu_preference(&r.larp_exe()));
         checks.extend(validate::gpu_checks(&gpus, &settings, nv, pref));
+        checks.extend(validate::graphics_checks(rt.as_ref(), &gpus, &settings));
         *out.lock().unwrap() = Some(checks);
         *busy.lock().unwrap() = false;
     });

@@ -9,6 +9,7 @@ use egui::{Color32, CornerRadius, Rect, RichText, Stroke, Ui, UiBuilder, pos2, v
 use vilauncher_core::backup::{self, Backup};
 use vilauncher_core::diagnose::{self, Diagnosis};
 use vilauncher_core::gpu::{Gpu, Vendor};
+use vilauncher_core::graphics::{self, Picture, Support};
 use vilauncher_core::hw::{Hardware, Tier};
 use vilauncher_core::launch;
 use vilauncher_core::update;
@@ -49,6 +50,9 @@ pub struct App {
     rt: Option<Runtime>,
     gpus: Vec<Gpu>,
     hw: Hardware,
+    /// Opcoes de imagem do settings.ini do jogo e o que a placa suporta.
+    gfx: Picture,
+    gfx_sup: Support,
     tab: Tab,
     bg: Option<egui::TextureHandle>,
     checks: Shared<Option<Vec<Check>>>,
@@ -106,6 +110,8 @@ impl App {
             rt,
             gpus,
             hw,
+            gfx: Picture::default(),
+            gfx_sup: Support::default(),
             tab: Tab::Play,
             bg: None,
             checks: shared(None),
@@ -125,6 +131,7 @@ impl App {
             shortcuts_ok: winutil::shortcuts_exist(),
         };
         app.refresh_backups();
+        app.refresh_gfx();
         if let Some(p) = app.s.background.clone() {
             app.bg = load_background(&cc.egui_ctx, &p);
         }
@@ -173,6 +180,20 @@ impl App {
         validate::recommended_heap_mb(self.vram_gb())
     }
 
+    /// Rele o settings.ini do jogo (pode ter mudado pelo F10) e o suporte da placa.
+    fn refresh_gfx(&mut self) {
+        self.gfx_sup = Support::new(self.gpus.first(), self.rt.as_ref(), self.s.mfg_unlocker);
+        self.gfx = self.rt.as_ref().map(graphics::load).unwrap_or_default();
+    }
+
+    fn save_gfx(&mut self, ctx: &egui::Context) {
+        let Some(rt) = &self.rt else { return };
+        if let Err(e) = graphics::save(rt, &self.gfx) {
+            self.info("Não foi possível salvar os gráficos", e, ERR);
+        }
+        self.recheck(ctx);
+    }
+
     fn refresh_backups(&mut self) {
         self.backups = self.rt.as_ref().map(backup::list).unwrap_or_default();
     }
@@ -205,6 +226,7 @@ impl App {
         self.rt = Some(rt);
         self.save();
         self.refresh_backups();
+        self.refresh_gfx();
         self.recheck(ctx);
     }
 
@@ -284,6 +306,7 @@ impl App {
             }
             Fix::ClearCache => self.modal = Some(Modal::ConfirmClearCache),
             Fix::OpenReleases => winutil::open_url(RELEASES_PAGE),
+            Fix::OpenGraphics => self.tab = Tab::Settings,
         }
     }
 
@@ -424,6 +447,7 @@ impl App {
             let play = rt.as_ref().map(|r| r.play_log()).filter(|p| fresh(p));
             let crashes = rt.as_ref().map(|r| r.crashes_log()).filter(|p| fresh(p));
             self.game = None;
+            self.refresh_gfx();
             match code {
                 Some(0) => self.toast("Jogo fechado.", MUTED),
                 None => self.toast("Jogo encerrado.", MUTED),
@@ -554,6 +578,20 @@ impl App {
                     self.save();
                 }
                 ui.end_row();
+                if self.rt.is_some() {
+                    ui.label(RichText::new("Gráficos").color(MUTED));
+                    ui.horizontal(|ui| {
+                        let problems = self.gfx.problems(&self.gfx_sup);
+                        if !problems.is_empty() {
+                            status_dot(ui, Level::Warn);
+                        }
+                        ui.label(RichText::new(self.gfx.summary(&self.gfx_sup)).size(14.0));
+                        if small_button(ui, "Ajustar").clicked() {
+                            self.tab = Tab::Settings;
+                        }
+                    });
+                    ui.end_row();
+                }
                 ui.label("");
                 ui.horizontal(|ui| {
                     if toggle(ui, &mut self.s.borderless, "Tela cheia").changed() {
@@ -929,10 +967,110 @@ impl App {
         }
     }
 
+    /// Quadro "Graficos": upscaler, geracao de quadros etc., gravados no settings.ini do jogo.
+    fn graphics_card(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        let Some(_) = &self.rt else {
+            card(ui, Some("GRÁFICOS"), |ui| {
+                ui.label(RichText::new("Configure o LarpCity primeiro.").color(MUTED));
+            });
+            return;
+        };
+        let running = self.game.is_some();
+        let sup = self.gfx_sup.clone();
+        let rec = graphics::recommend(&self.hw, &sup);
+        let mut changed = false;
+        let mut preset: Option<(Picture, &str)> = None;
+        let mut unlocker_changed = false;
+        card(ui, Some("GRÁFICOS"), |ui| {
+            ui.add_enabled_ui(!running, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    if accent_button(ui, "Recomendado para o meu PC").on_hover_text(rec.summary(&sup)).clicked() {
+                        preset = Some((rec.clone(), "Configuração recomendada aplicada."));
+                    }
+                    if button(ui, "Padrão do LarpCity").on_hover_text("Deixa o LarpCity decidir cada opção.").clicked() {
+                        preset = Some((Picture::default(), "Gráficos no padrão do LarpCity."));
+                    }
+                    if self.gfx == rec {
+                        ui.label(RichText::new("Recomendado em uso").font(bold(13.0)).color(OK));
+                    }
+                });
+                ui.add_space(2.0);
+                egui::Grid::new("graficos").num_columns(2).spacing(vec2(14.0, 8.0)).show(ui, |ui| {
+                    for opt in graphics::ALL {
+                        if opt.key == graphics::REFLEX.key && !sup.reflex {
+                            continue;
+                        }
+                        ui.label(RichText::new(opt.label).size(13.5).color(MUTED));
+                        let mut v = self.gfx.get(&opt);
+                        egui::ComboBox::from_id_salt(opt.key).width(ui.available_width().min(290.0)).selected_text(self.gfx.label(&opt)).show_ui(ui, |ui| {
+                            ui.selectable_value(&mut v, None, opt.default_label);
+                            for ch in opt.choices {
+                                let ok = sup.allows(&opt, ch.ini);
+                                let text = if ok { ch.label.to_string() } else { format!("{}  (não disponível)", ch.label) };
+                                ui.add_enabled_ui(ok, |ui| ui.selectable_value(&mut v, Some(ch.ini), text));
+                            }
+                        });
+                        if v != self.gfx.get(&opt) {
+                            self.gfx.set(&opt, v);
+                            changed = true;
+                        }
+                        ui.end_row();
+                    }
+                });
+                for p in self.gfx.problems(&sup) {
+                    ui.horizontal_top(|ui| {
+                        status_dot(ui, Level::Warn);
+                        ui.add(egui::Label::new(RichText::new(p).size(13.0).color(WARN)).wrap());
+                    });
+                }
+                if sup.unlocker_useful() {
+                    ui.add_space(4.0);
+                    if toggle(ui, &mut self.s.mfg_unlocker, "MFG Unlocker").changed() {
+                        unlocker_changed = true;
+                    }
+                    let series = sup.rtx_gen.unwrap_or(0);
+                    let missing = sup.unlocker_missing();
+                    let (txt, col) = if series >= 40 {
+                        ("Libera a geração DLSS de 3x a 6x. Já vem no LarpCity, não precisa instalar nada.".to_string(), MUTED)
+                    } else if missing.is_empty() {
+                        ("Arquivos encontrados: libera a geração de quadros DLSS nesta RTX 20/30 (em geral até 2x). Depois, escolha o multiplicador no menu do unlocker (Backspace).".to_string(), MUTED)
+                    } else {
+                        (format!("Para a geração DLSS nesta RTX 20/30, falta {}. Sem isso, use FSR ou MVFG.", missing.join(" e ")), WARN)
+                    };
+                    ui.label(RichText::new(txt).size(12.5).color(col));
+                    if series < 40 && ui.link("Como instalar o MFG Unlocker").clicked() {
+                        winutil::open_url("https://github.com/larpcity/larp/blob/main/docs/setup-and-quickstart.md#6-mfg-unlocker-and-streamline-dlss-frame-generation");
+                    }
+                }
+            });
+            let note = if running {
+                "Feche o jogo para mudar daqui. Com o jogo aberto, use o menu F10."
+            } else {
+                "Grava no settings.ini do jogo, o mesmo do menu F10: dá para ajustar tudo lá dentro também."
+            };
+            ui.label(RichText::new(note).size(12.0).color(if running { WARN } else { MUTED }));
+        });
+        if let Some((p, msg)) = preset {
+            self.gfx = p;
+            changed = true;
+            self.toast(msg, OK);
+        }
+        if unlocker_changed {
+            self.save();
+            self.refresh_gfx();
+            self.recheck(&ctx);
+        }
+        if changed {
+            self.save_gfx(&ctx);
+        }
+    }
+
     fn tab_settings(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         let gb = self.vram_gb();
         self.pc_card(ui);
+        self.graphics_card(ui);
         card(ui, Some("DESEMPENHO"), |ui| {
             ui.horizontal(|ui| {
                 ui.label("Orçamento de streaming");

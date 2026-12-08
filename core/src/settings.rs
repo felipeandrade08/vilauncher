@@ -91,6 +91,8 @@ pub struct Settings {
     pub auto_backup: bool,
     /// Usuario disse "agora nao" para os atalhos.
     pub shortcut_dismissed: bool,
+    /// Liga o MFG Unlocker do LarpCity (`LARP_MFG_UNLOCKER=1`).
+    pub mfg_unlocker: bool,
 }
 
 impl Default for Settings {
@@ -109,6 +111,7 @@ impl Default for Settings {
             close_on_play: false,
             auto_backup: true,
             shortcut_dismissed: false,
+            mfg_unlocker: false,
         }
     }
 }

@@ -27,6 +27,8 @@ pub enum Fix {
     UseSeriesS,
     ClearCache,
     OpenReleases,
+    /// Leva ao quadro Graficos (Ajustes).
+    OpenGraphics,
 }
 
 impl Fix {
@@ -41,6 +43,7 @@ impl Fix {
             Fix::UseSeriesS => "Mudar para Series S".into(),
             Fix::ClearCache => "Limpar cache".into(),
             Fix::OpenReleases => "Abrir releases".into(),
+            Fix::OpenGraphics => "Ajustar gráficos".into(),
         }
     }
 }
@@ -335,6 +338,17 @@ pub fn gpu_checks(gpus: &[Gpu], settings: &Settings, nv_heap: Option<Option<u32>
         }
     }
     out
+}
+
+/// Combinacao de graficos que a placa nao consegue rodar (settings.ini do jogo).
+pub fn graphics_checks(rt: Option<&Runtime>, gpus: &[Gpu], settings: &Settings) -> Vec<Check> {
+    let Some(rt) = rt else { return Vec::new() };
+    let sup = crate::graphics::Support::new(gpus.first(), Some(rt), settings.mfg_unlocker);
+    let problems = crate::graphics::load(rt).problems(&sup);
+    if problems.is_empty() {
+        return Vec::new();
+    }
+    vec![check("Gráficos", Level::Warn, problems.join(" "), Some(Fix::OpenGraphics))]
 }
 
 pub fn worst(checks: &[Check]) -> Level {

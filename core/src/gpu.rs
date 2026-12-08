@@ -157,9 +157,18 @@ fn list_impl() -> Vec<Gpu> {
     out
 }
 
+/// Fora do Windows nao ha placa para ler. Para testar a interface:
+/// `VILAUNCHER_FAKE_GPU="NVIDIA GeForce RTX 3070|8;Intel(R) UHD Graphics|0"`.
 #[cfg(not(windows))]
 fn list_impl() -> Vec<Gpu> {
-    Vec::new()
+    std::env::var("VILAUNCHER_FAKE_GPU")
+        .unwrap_or_default()
+        .split(';')
+        .filter_map(|g| {
+            let (name, gb) = g.split_once('|')?;
+            Some(Gpu::new(name.trim(), gb.trim().parse::<u64>().ok()? << 30))
+        })
+        .collect()
 }
 
 #[cfg(test)]
