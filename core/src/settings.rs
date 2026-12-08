@@ -91,6 +91,16 @@ pub struct Settings {
     pub auto_backup: bool,
     /// Usuario disse "agora nao" para os atalhos.
     pub shortcut_dismissed: bool,
+    /// Otimizacao automatica pelo hardware (senao, o menu F10 do jogo decide).
+    pub optimize: bool,
+    pub goal: crate::optimize::Goal,
+    /// Plano de energia de alto desempenho enquanto o jogo esta aberto.
+    pub power_boost: bool,
+    /// Nao carrega nenhum mod (LARP_NO_MODS=1).
+    pub no_mods: bool,
+    pub self_update: bool,
+    /// Plano de energia a devolver quando o jogo fechar (se o launcher caiu antes).
+    pub plan_to_restore: Option<String>,
 }
 
 impl Default for Settings {
@@ -109,6 +119,12 @@ impl Default for Settings {
             close_on_play: false,
             auto_backup: true,
             shortcut_dismissed: false,
+            optimize: true,
+            goal: crate::optimize::Goal::Balanced,
+            power_boost: true,
+            no_mods: false,
+            self_update: true,
+            plan_to_restore: None,
         }
     }
 }

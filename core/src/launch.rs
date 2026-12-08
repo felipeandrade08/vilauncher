@@ -16,7 +16,8 @@ pub struct Plan {
     pub cwd: PathBuf,
 }
 
-pub fn plan(rt: &Runtime, game_dir: &Path, s: &Settings, console: Console) -> Plan {
+/// `extra`: opcoes do otimizador (LARP_*); `stream_budget`: valor efetivo em MB.
+pub fn plan(rt: &Runtime, game_dir: &Path, s: &Settings, console: Console, extra: &[(String, String)], stream_budget: Option<u32>) -> Plan {
     let p = |path: PathBuf| path.to_string_lossy().into_owned();
     let mut args = vec![
         "run".to_string(),
@@ -25,7 +26,7 @@ pub fn plan(rt: &Runtime, game_dir: &Path, s: &Settings, console: Console) -> Pl
         console.arg().into(),
         "--execute".into(),
     ];
-    if let Some(mb) = s.stream_budget {
+    if let Some(mb) = stream_budget {
         args.push("--stream-budget".into());
         args.push(mb.to_string());
     }
@@ -65,6 +66,14 @@ pub fn plan(rt: &Runtime, game_dir: &Path, s: &Settings, console: Console) -> Pl
             set("LARP_DS_TRIGGERS", "1");
         }
     }
+    if s.no_mods {
+        set("LARP_NO_MODS", "1");
+    }
+    for (k, v) in extra {
+        if k.starts_with("LARP_") && !env.iter().any(|(e, _)| e == k) {
+            env.push((k.clone(), v.clone()));
+        }
+    }
     remove_env.retain(|k| !env.iter().any(|(e, _)| e == k));
     Plan { exe: rt.larp_exe(), args, env, remove_env, cwd: rt.root.clone() }
 }
@@ -99,6 +108,32 @@ pub fn spawn(plan: &Plan, launcher_log: &Path) -> std::io::Result<Child> {
 /// Linha que o larp grava quando termina de compilar os shaders e libera os controles.
 pub const SHADERS_READY: &str = "every queued one is made";
 
+/// Fase da preparacao dos shaders lida do play.log.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShaderPhase {
+    Starting,
+    /// `n` shaders de execucoes anteriores na fila.
+    Queued(u64),
+    Ready,
+}
+
+pub fn shader_phase(lines: &[String]) -> ShaderPhase {
+    if lines.iter().any(|l| l.contains(SHADERS_READY)) {
+        return ShaderPhase::Ready;
+    }
+    for l in lines.iter().rev() {
+        if l.contains("creations in earlier runs are queued") {
+            if let Some(i) = l.find(" queued=") {
+                let n: String = l[i + 8..].chars().take_while(|c| c.is_ascii_digit()).collect();
+                if let Ok(n) = n.parse() {
+                    return ShaderPhase::Queued(n);
+                }
+            }
+        }
+    }
+    ShaderPhase::Starting
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -109,7 +144,7 @@ mod tests {
         let mut s = Settings::default();
         s.input = Input::PlayStation;
         s.stream_budget = Some(2500);
-        let pl = plan(&rt, Path::new("D:/GTA"), &s, Console::SeriesS);
+        let pl = plan(&rt, Path::new("D:/GTA"), &s, Console::SeriesS, &[("LARP_REFLEX".into(), "on".into()), ("LARP_CONTROLS".into(), "pad".into())], Some(2500));
         let a = pl.args.join(" ");
         assert!(a.starts_with("run D:/GTA"), "{a}");
         assert!(a.contains("--console series-s --execute --stream-budget 2500 -- -skipToIIS"), "{a}");
@@ -117,6 +152,10 @@ mod tests {
         assert_eq!(get("LARP_PROMPTS"), Some("playstation"));
         assert_eq!(get("LARP_DS_TRIGGERS"), Some("1"));
         assert_eq!(get("LARP_DISPLAY_MODE"), Some("borderless"));
+        assert_eq!(get("LARP_REFLEX"), Some("on"));
+        // o otimizador nao sobrescreve o que o launcher ja definiu
+        assert_eq!(get("LARP_CONTROLS"), Some("pad"));
+        assert_eq!(pl.env.iter().filter(|(k, _)| k == "LARP_CONTROLS").count(), 1);
         assert!(pl.remove_env.contains(&"LARP_MOUSE_CAMERA"));
         assert!(!pl.remove_env.contains(&"LARP_DS_TRIGGERS"));
         // LARP_LOG e um filtro de log do larp: o launcher nunca deve mexer nele
@@ -125,7 +164,16 @@ mod tests {
         s.skip_intro = false;
         s.stream_budget = None;
         s.input = Input::KeyboardMouse;
-        let pl = plan(&rt, Path::new("D:/GTA"), &s, Console::SeriesX);
+        let pl = plan(&rt, Path::new("D:/GTA"), &s, Console::SeriesX, &[], None);
         assert!(pl.args.ends_with(&["--console".into(), "series-x".into(), "--execute".into()]));
+    }
+
+    #[test]
+    fn shader_phases() {
+        let l = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(shader_phase(&l(&["x"])), ShaderPhase::Starting);
+        let q = "2026-12-08T05:00:00Z  INFO larp_gpu::pipeline::make: pipelines: those of the title's creations in earlier runs are queued listed=96000 queued=95120 quad_mask_variants=3";
+        assert_eq!(shader_phase(&l(&[q])), ShaderPhase::Queued(95120));
+        assert_eq!(shader_phase(&l(&[q, "pipelines: every queued one is made, the title gets its input"])), ShaderPhase::Ready);
     }
 }

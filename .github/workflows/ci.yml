@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Testes (inclui os do Windows)
+        run: cargo test -p vilauncher-core
+      - name: Compilar
+        run: cargo build --release -p vilauncher
+      - name: Separar o executavel
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/release/vilauncher.exe dist/VILAUNCHER.exe
+          Copy-Item packaging/LEIA-ME.txt dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VILAUNCHER-teste-${{ github.sha }}
+          path: dist/

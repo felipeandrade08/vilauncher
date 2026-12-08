@@ -136,7 +136,7 @@ impl Source {
     }
 }
 
-fn fetch_from(url: &str) -> Result<Vec<Release>, String> {
+pub fn fetch_url(url: &str) -> Result<Vec<Release>, String> {
     let mut resp = agent()
         .get(url)
         .header("Accept", "application/json")
@@ -153,11 +153,11 @@ fn fetch_from(url: &str) -> Result<Vec<Release>, String> {
 
 /// Busca no GitHub; se falhar, no espelho oficial do Codeberg.
 pub fn fetch_releases() -> Result<(Vec<Release>, Source), String> {
-    match fetch_from(crate::RELEASES_API) {
+    match fetch_url(crate::RELEASES_API) {
         Ok(v) if !v.is_empty() => Ok((v, Source::GitHub)),
         first => {
             let gh_err = first.err().unwrap_or_else(|| "lista vazia".into());
-            match fetch_from(crate::MIRROR_API) {
+            match fetch_url(crate::MIRROR_API) {
                 Ok(v) if !v.is_empty() => Ok((v, Source::Mirror)),
                 Ok(_) => Err(gh_err),
                 Err(m) => Err(format!("{gh_err}\n\nO espelho Codeberg também falhou: {m}")),
@@ -168,7 +168,7 @@ pub fn fetch_releases() -> Result<(Vec<Release>, Source), String> {
 
 /// Mesmo arquivo da mesma versao no espelho (para quando o download do GitHub cai).
 pub fn mirror_asset(tag: &str, name: &str) -> Option<Asset> {
-    let list = fetch_from(crate::MIRROR_API).ok()?;
+    let list = fetch_url(crate::MIRROR_API).ok()?;
     list.into_iter()
         .find(|r| r.tag_name == tag)?
         .assets
