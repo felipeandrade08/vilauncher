@@ -1,5 +1,6 @@
 # Compila o VILAUNCHER.exe no Windows e publica uma release no GitHub.
-# Roda a cada push na main (e em tags v*): se a versao de app/Cargo.toml
+# Em qualquer branch: compila e testa (o .exe fica nos artefatos da execucao).
+# Na main (e em tags v*): se a versao de app/Cargo.toml
 # ainda nao tem release (tag vX.Y.Z), cria a tag e a release com o .exe.
 # Para lancar uma versao nova, basta subir o numero da versao.
 # Tambem pode ser disparado pela aba Actions.
@@ -8,7 +9,7 @@ name: Release
 
 on:
   push:
-    branches: [main]
+    branches: ['**']
     tags: ["v*"]
   workflow_dispatch:
 
@@ -51,6 +52,7 @@ jobs:
           path: dist/*
 
       - name: Publicar release (se a versao for nova)
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash

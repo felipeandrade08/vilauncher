@@ -251,8 +251,23 @@ pub fn gpu_checks(gpus: &[Gpu], settings: &Settings, nv_heap: Option<Option<u32>
         return out;
     };
     let gb = main.vram_gb();
+    if main.integrated {
+        out.push(check(
+            "Placa de vídeo integrada",
+            Level::Error,
+            format!(
+                "{} é integrada ao processador (usa a memória do PC). O LarpCity precisa de uma placa dedicada NVIDIA ou AMD com 8 GB ou mais: nessa placa o jogo provavelmente não abre ou trava.",
+                main.short_name()
+            ),
+            None,
+        ));
+        return out;
+    }
     let level = if gb < 6 { Level::Warn } else { Level::Ok };
-    let mut detail = format!("{} — {} GB de VRAM", main.name, gb);
+    let mut detail = format!("{} — {} de VRAM", main.short_name(), main.vram_label());
+    if let Some(d) = &main.driver {
+        detail.push_str(&format!(" · driver {d}"));
+    }
     if gb < 8 {
         detail.push_str(". Abaixo de 8 GB o jogo fica no limite: use Series S e streaming 1500.");
     }
@@ -399,8 +414,8 @@ mod tests {
 
     #[test]
     fn gpu_rules() {
-        let nv8 = Gpu { name: "NVIDIA GeForce RTX 3070".into(), vram_bytes: 8 << 30, vendor: Vendor::Nvidia };
-        let igpu = Gpu { name: "Intel UHD".into(), vram_bytes: 1 << 30, vendor: Vendor::Intel };
+        let nv8 = Gpu::new("NVIDIA GeForce RTX 3070", 8 << 30);
+        let igpu = Gpu::new("Intel UHD", 1 << 30);
         let mut s = Settings::default();
         s.console = Some(Console::SeriesX);
         let c = gpu_checks(&[nv8.clone(), igpu], &s, Some(None), None);
@@ -410,5 +425,9 @@ mod tests {
         s.console = Some(Console::SeriesS);
         let c = gpu_checks(&[nv8], &s, Some(Some(1024)), None);
         assert_eq!(worst(&c), Level::Ok, "{c:?}");
+        let c = gpu_checks(&[Gpu::new("Intel(R) UHD Graphics 620", 128 << 20)], &s, None, None);
+        assert_eq!(c.len(), 1);
+        assert_eq!(c[0].level, Level::Error);
+        assert!(c[0].detail.contains("Intel UHD Graphics 620 é integrada"), "{c:?}");
     }
 }

@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 use egui::{Color32, CornerRadius, Rect, RichText, Stroke, Ui, UiBuilder, pos2, vec2};
 use vilauncher_core::backup::{self, Backup};
 use vilauncher_core::diagnose::{self, Diagnosis};
-use vilauncher_core::gpu::{self, Gpu, Vendor};
+use vilauncher_core::gpu::{Gpu, Vendor};
+use vilauncher_core::hw::{Hardware, Tier};
 use vilauncher_core::launch;
 use vilauncher_core::update;
 use vilauncher_core::scan::{self, ScanState};
@@ -47,6 +48,7 @@ pub struct App {
     s: Settings,
     rt: Option<Runtime>,
     gpus: Vec<Gpu>,
+    hw: Hardware,
     tab: Tab,
     bg: Option<egui::TextureHandle>,
     checks: Shared<Option<Vec<Check>>>,
@@ -79,7 +81,8 @@ impl App {
         setup(&cc.egui_ctx);
         let cfg_dir = config_dir();
         let mut s = Settings::load(&cfg_dir);
-        let gpus = gpu::list();
+        let hw = Hardware::detect();
+        let gpus = hw.gpus.clone();
 
         // Onde esta o runtime: o salvo, a pasta do launcher, ou Larp\ ao lado dele.
         let here = exe_dir();
@@ -102,6 +105,7 @@ impl App {
             s,
             rt,
             gpus,
+            hw,
             tab: Tab::Play,
             bg: None,
             checks: shared(None),
@@ -536,7 +540,9 @@ impl App {
                         self.save();
                         self.recheck(&ctx);
                     }
-                    if gb > 0 {
+                    if self.gpus.first().is_some_and(|g| g.integrated) {
+                        chip(ui, "Placa integrada: abaixo do mínimo", ERR).on_hover_text("Veja a aba Verificação.");
+                    } else if gb > 0 {
                         chip(ui, &format!("{} recomendado", rec.label()), TEAL);
                     }
                 });
@@ -855,9 +861,78 @@ impl App {
         });
     }
 
+    /// Quadro "Seu PC": o hardware detectado e o que ele significa para o jogo.
+    fn pc_card(&mut self, ui: &mut Ui) {
+        let hw = &self.hw;
+        let tier = hw.tier();
+        let tier_col = match tier {
+            Tier::Unsupported => ERR,
+            Tier::Low => WARN,
+            Tier::Mid => TEAL,
+            Tier::High => OK,
+        };
+        let mut copy = false;
+        card(ui, Some("SEU PC"), |ui| {
+            ui.horizontal(|ui| {
+                if hw.gpus.is_empty() {
+                    chip(ui, "Placa não identificada", MUTED);
+                } else {
+                    chip(ui, tier.label(), tier_col);
+                }
+                let hint = match tier {
+                    Tier::Unsupported if hw.gpus.is_empty() => "Não deu para identificar a placa de vídeo.",
+                    Tier::Unsupported => "Sem placa de vídeo dedicada: o LarpCity provavelmente não roda.",
+                    Tier::Low => "Roda no limite: use o perfil Series S e streaming 1500.",
+                    Tier::Mid => "Bom para o perfil Series S.",
+                    Tier::High => "Aguenta o perfil Series X.",
+                };
+                ui.label(RichText::new(hint).size(13.0).color(MUTED));
+            });
+            ui.add_space(2.0);
+            egui::Grid::new("seu_pc").num_columns(2).spacing(vec2(14.0, 6.0)).show(ui, |ui| {
+                let row = |ui: &mut Ui, k: &str, v: String| {
+                    ui.label(RichText::new(k).size(13.0).color(MUTED));
+                    ui.add(egui::Label::new(RichText::new(v).size(13.5)).truncate());
+                    ui.end_row();
+                };
+                for (i, g) in hw.gpus.iter().enumerate() {
+                    let kind = if g.integrated { "integrada".to_string() } else { format!("{} de VRAM", g.vram_label()) };
+                    let mut v = format!("{}  ·  {kind}", g.short_name());
+                    if let Some(d) = &g.driver {
+                        v += &format!("  ·  driver {d}");
+                    }
+                    row(ui, if i == 0 { "Placa de vídeo" } else { "Outra placa" }, v);
+                }
+                if hw.gpus.is_empty() {
+                    row(ui, "Placa de vídeo", "Não identificada".into());
+                }
+                if let Some(cpu) = &hw.cpu {
+                    row(ui, "Processador", format!("{}  ·  {} threads", vilauncher_core::gpu::clean_name(cpu), hw.threads));
+                }
+                if hw.ram_bytes > 0 {
+                    row(ui, "Memória RAM", format!("{} GB", hw.ram_gb()));
+                }
+                if let Some(d) = &hw.display {
+                    row(ui, "Monitor", d.label());
+                }
+                if let Some(os) = &hw.os {
+                    row(ui, "Sistema", os.clone());
+                }
+            });
+            if button(ui, "Copiar especificações").on_hover_text("Para colar quando for pedir ajuda.").clicked() {
+                ui.ctx().copy_text(hw.summary());
+                copy = true;
+            }
+        });
+        if copy {
+            self.toast("Especificações copiadas.", OK);
+        }
+    }
+
     fn tab_settings(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         let gb = self.vram_gb();
+        self.pc_card(ui);
         card(ui, Some("DESEMPENHO"), |ui| {
             ui.horizontal(|ui| {
                 ui.label("Orçamento de streaming");
@@ -1181,7 +1256,7 @@ impl App {
                                 }
                             }
                             if button(ui, "Copiar detalhes").clicked() {
-                                let txt = format!("{}\n{}\ncódigo: {:?}\n\n{}", d.title, d.message, code, log.join("\n"));
+                                let txt = format!("{}\n{}\ncódigo: {:?}\n\n{}\n{}", d.title, d.message, code, self.hw.summary(), log.join("\n"));
                                 ui.ctx().copy_text(txt);
                             }
                             if button(ui, "Fechar").clicked() {
@@ -1239,7 +1314,14 @@ impl App {
     fn footer(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             if let Some(g) = self.gpus.first() {
-                chip(ui, &format!("{}  ·  {} GB", g.name, g.vram_gb()), LAVENDER);
+                let (txt, col) = if g.integrated {
+                    (format!("{}  ·  integrada", g.short_name()), ERR)
+                } else {
+                    (format!("{}  ·  {}", g.short_name(), g.vram_label()), LAVENDER)
+                };
+                if chip(ui, &txt, col).interact(egui::Sense::click()).on_hover_text("Ver o hardware do PC").clicked() {
+                    self.tab = Tab::Settings;
+                }
             }
             match self.upd.get() {
                 Upd::UpToDate(r) => {
