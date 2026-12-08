@@ -189,7 +189,7 @@ pub struct Game {
     pub exit: Shared<Option<Option<i32>>>,
     pub started: Instant,
     pub started_wall: SystemTime,
-    pub shaders_ready: bool,
+    pub phase: vilauncher_core::launch::ShaderPhase,
     pub last_poll: Instant,
     pub launcher_log: PathBuf,
 }
@@ -227,7 +227,7 @@ impl Game {
             exit,
             started: Instant::now(),
             started_wall: SystemTime::now(),
-            shaders_ready: false,
+            phase: vilauncher_core::launch::ShaderPhase::Starting,
             last_poll: Instant::now(),
             launcher_log,
         }
@@ -305,4 +305,80 @@ pub fn make_shortcuts(ctx: &egui::Context, result: Shared<Option<Result<String, 
         let r = winutil::create_shortcuts().map(|_| "Atalhos criados na Área de Trabalho e no Menu Iniciar.".to_string());
         *result.lock().unwrap() = Some(r);
     });
+}
+
+// ------------------------------------------------------------------ desempenho / Windows
+
+pub fn enable_hags(ctx: &egui::Context, result: Shared<Option<Result<String, String>>>) {
+    spawn(ctx, move || {
+        let r = vilauncher_core::sysinfo::enable_hags().map(|_| "Agendamento de GPU ligado. Reinicie o PC para valer.".to_string());
+        *result.lock().unwrap() = Some(r);
+    });
+}
+
+pub fn defender_exclude(ctx: &egui::Context, folder: PathBuf, result: Shared<Option<Result<String, String>>>) {
+    spawn(ctx, move || {
+        let _ = std::fs::create_dir_all(&folder);
+        let r = vilauncher_core::sysinfo::defender_exclude(&folder).map(|_| "Pasta de shaders excluída da análise do Windows Defender.".to_string());
+        *result.lock().unwrap() = Some(r);
+    });
+}
+
+// ------------------------------------------------------------------ atualizacao do proprio launcher
+
+#[derive(Clone, Default)]
+pub enum SelfUpd {
+    #[default]
+    Idle,
+    Checking,
+    UpToDate,
+    Available(Release, Asset),
+    Downloading,
+    Installed(PathBuf),
+    Error(String),
+}
+
+pub struct SelfUpdater {
+    pub state: Shared<SelfUpd>,
+    pub progress: Arc<Progress>,
+}
+
+impl Default for SelfUpdater {
+    fn default() -> Self {
+        Self { state: shared(SelfUpd::Idle), progress: Arc::new(Progress::default()) }
+    }
+}
+
+impl SelfUpdater {
+    pub fn get(&self) -> SelfUpd {
+        self.state.lock().unwrap().clone()
+    }
+
+    pub fn check(&self, ctx: &egui::Context) {
+        let state = self.state.clone();
+        *state.lock().unwrap() = SelfUpd::Checking;
+        spawn(ctx, move || {
+            let r = match vilauncher_core::selfupdate::check(env!("CARGO_PKG_VERSION")) {
+                Ok(Some((rel, asset))) => SelfUpd::Available(rel, asset),
+                Ok(None) => SelfUpd::UpToDate,
+                Err(e) => SelfUpd::Error(e),
+            };
+            *state.lock().unwrap() = r;
+        });
+    }
+
+    pub fn install(&self, ctx: &egui::Context, rel: Release, asset: Asset) {
+        let state = self.state.clone();
+        let progress = self.progress.clone();
+        progress.done.store(0, Ordering::Relaxed);
+        progress.total.store(asset.size, Ordering::Relaxed);
+        *state.lock().unwrap() = SelfUpd::Downloading;
+        spawn(ctx, move || {
+            let r = match vilauncher_core::selfupdate::install(&rel, &asset, &progress) {
+                Ok(p) => SelfUpd::Installed(p),
+                Err(e) => SelfUpd::Error(e),
+            };
+            *state.lock().unwrap() = r;
+        });
+    }
 }

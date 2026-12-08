@@ -16,9 +16,23 @@ fn main() {
         message_box("VILAUNCHER", &msg);
     }));
     // Uma janela so: se ja estiver aberto, so traz para frente.
-    if !vilauncher_core::winutil::single_instance("VILAUNCHER") {
+    // Depois de se atualizar, o launcher novo espera o antigo fechar.
+    let after_update = std::env::args().any(|a| a == "--depois-de-atualizar");
+    if after_update {
+        let ok = (0..50).any(|_| {
+            let free = vilauncher_core::winutil::single_instance("VILAUNCHER", false);
+            if !free {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+            free
+        });
+        if !ok {
+            return;
+        }
+    } else if !vilauncher_core::winutil::single_instance("VILAUNCHER", true) {
         return;
     }
+    vilauncher_core::selfupdate::cleanup();
     if let Err(e) = run() {
         message_box(
             "VILAUNCHER",

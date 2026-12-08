@@ -27,6 +27,9 @@ pub enum Fix {
     UseSeriesS,
     ClearCache,
     OpenReleases,
+    EnableHags,
+    EnableGameMode,
+    DefenderExclude,
 }
 
 impl Fix {
@@ -41,6 +44,9 @@ impl Fix {
             Fix::UseSeriesS => "Mudar para Series S".into(),
             Fix::ClearCache => "Limpar cache".into(),
             Fix::OpenReleases => "Abrir releases".into(),
+            Fix::EnableHags => "Ligar (pede administrador)".into(),
+            Fix::EnableGameMode => "Ligar Modo de Jogo".into(),
+            Fix::DefenderExclude => "Excluir do Defender".into(),
         }
     }
 }
@@ -226,6 +232,40 @@ pub fn saves_checks(rt: Option<&Runtime>) -> Vec<Check> {
     out
 }
 
+/// Opcoes do Windows que pesam na fluidez.
+pub fn system_checks(pc: &crate::sysinfo::PcInfo) -> Vec<Check> {
+    let mut out = Vec::new();
+    match pc.hags {
+        Some(true) => out.push(check("Agendamento de GPU (HAGS)", Level::Ok, "Ligado.", None)),
+        _ => out.push(check(
+            "Agendamento de GPU (HAGS)",
+            Level::Warn,
+            "\"Agendamento de GPU acelerado por hardware\" parece desligado. A documentação do LarpCity pede ligado: menos travadas. Vale depois de reiniciar o PC.",
+            Some(Fix::EnableHags),
+        )),
+    }
+    if pc.game_mode == Some(false) {
+        out.push(check("Modo de Jogo do Windows", Level::Warn, "Desligado. Ligado, o Windows dá prioridade ao jogo.", Some(Fix::EnableGameMode)));
+    } else if pc.game_mode == Some(true) {
+        out.push(check("Modo de Jogo do Windows", Level::Ok, "Ligado.", None));
+    }
+    if pc.on_battery {
+        out.push(check("Energia", Level::Warn, "O notebook está na bateria: ligue na tomada para a placa de vídeo dar tudo.", None));
+    }
+    if pc.ram_gb > 0 && pc.ram_gb < 16 {
+        out.push(check("Memória RAM", Level::Warn, format!("{} GB. O jogo pede 16 GB: feche navegador e outros programas antes de jogar.", pc.ram_gb), None));
+    } else if pc.ram_gb > 0 {
+        out.push(check("Memória RAM", Level::Ok, format!("{} GB.", pc.ram_gb), None));
+    }
+    out.push(check(
+        "Antivírus e cache de shaders",
+        Level::Info,
+        "Opcional: na 1ª abertura o LarpCity grava ~75 mil arquivos de shader e o Windows Defender analisa cada um. Excluir só essa pasta deixa a 1ª compilação alguns % mais rápida.",
+        Some(Fix::DefenderExclude),
+    ));
+    out
+}
+
 /// Interpreta a saida de `larp.exe nv-profile`.
 /// `Some(Some(mb))` = configurado, `Some(None)` = padrao de 512 MiB, `None` = nao deu para ler.
 pub fn parse_nv_profile(output: &str) -> Option<Option<u32>> {
@@ -268,13 +308,15 @@ pub fn gpu_checks(gpus: &[Gpu], settings: &Settings, nv_heap: Option<Option<u32>
     }
 
     let console = settings.console.unwrap_or(Console::recommended(gb));
-    if console == Console::SeriesX && gb < 16 {
+    if console == Console::SeriesX && gb < 12 {
         out.push(check(
             "Perfil",
             Level::Warn,
-            format!("Series X pede 16 GB+ de VRAM e sua placa tem {gb} GB. Pode travar com -2005270523."),
+            format!("Series X pede 16 GB+ de VRAM (12 GB com streaming 3000) e sua placa tem {gb} GB. Pode travar com -2005270523."),
             Some(Fix::UseSeriesS),
         ));
+    } else if console == Console::SeriesX && gb < 16 {
+        out.push(check("Perfil", Level::Info, format!("Series X com {gb} GB: use streaming 3000 (o otimizador já faz isso). Se travar, volte ao Series S."), None));
     }
 
     if main.vendor == Vendor::Nvidia {
@@ -366,6 +408,17 @@ mod tests {
         assert!(c.iter().any(|x| x.title == "Arquivos .rpf" && x.level == Level::Warn));
         assert!(c.iter().any(|x| x.title == "Banco de texturas" && x.level == Level::Error));
         assert_eq!(game_checks(None)[0].fix, Some(Fix::ScanPc));
+    }
+
+    #[test]
+    fn system_rules() {
+        let mut pc = crate::sysinfo::PcInfo { hags: Some(false), game_mode: Some(false), ram_gb: 8, on_battery: true, ..Default::default() };
+        let c = system_checks(&pc);
+        assert!(c.iter().any(|x| x.fix == Some(Fix::EnableHags)));
+        assert!(c.iter().any(|x| x.fix == Some(Fix::EnableGameMode)));
+        assert!(c.iter().any(|x| x.title == "Energia"));
+        pc = crate::sysinfo::PcInfo { hags: Some(true), game_mode: Some(true), ram_gb: 32, ..Default::default() };
+        assert_eq!(worst(&system_checks(&pc)), Level::Info);
     }
 
     #[test]

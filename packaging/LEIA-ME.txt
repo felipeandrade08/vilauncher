@@ -1,0 +1,50 @@
+VILAUNCHER - launcher para o LarpCity
+==========================================
+
+COMO USAR
+1. Coloque o VILAUNCHER.exe onde quiser (pode ser dentro da pasta Larp\).
+2. Abra o VILAUNCHER.exe.
+   - Se o Windows mostrar "O Windows protegeu o computador", clique em
+     "Mais informações" e depois em "Executar assim mesmo". Isso aparece
+     com qualquer programa novo que não tem assinatura digital paga.
+3. Na primeira vez ele procura sozinho no PC:
+   - a pasta do jogo (com game_scarlett_master.exe)
+   - a pasta Larp\ do LarpCity
+   Se não tiver o LarpCity, a aba ATUALIZAÇÕES baixa e instala o pacote
+   oficial, conferindo o SHA-256.
+4. Aba VERIFICAÇÃO: mostra tudo que pode dar problema, com botão para
+   corrigir (shader heap da NVIDIA, GPU dedicada, perfil Series S...).
+5. Clique em JOGAR. Se o jogo fechar com erro, o launcher explica o
+   motivo e o que fazer.
+
+DESEMPENHO
+- Aba DESEMPENHO: mostra seu PC e ajusta o jogo sozinho (DLSS/FSR, geração
+  de quadros, Reflex, texturas, streaming, resolução) pelo hardware.
+  Escolha Mais FPS, Equilibrado ou Mais qualidade. Desligue para usar o F10.
+- Confere opções do Windows (agendamento de GPU, Modo de Jogo) e liga o plano
+  de energia Alto desempenho só enquanto o jogo está aberto.
+
+BACKUPS, MODS E ATUALIZAÇÕES
+- Backup automático dos saves: antes de jogar (só quando mudaram), antes
+  de cada atualização e antes de restaurar. Guarda os 12 mais recentes em
+  Larp\backups\. Para voltar um save: AJUSTES > SAVES E BACKUPS > Restaurar.
+- A verificação avisa dos erros comuns ao copiar saves de outro launcher
+  (pasta 7952987A duplicada, ou "saves" sem "storage").
+- Se o GitHub não responder, as atualizações vêm do espelho oficial do
+  LarpCity no Codeberg, com a mesma conferência de SHA-256.
+- Atalhos na Área de Trabalho e no Menu Iniciar (ele oferece na 1ª vez;
+  também em AJUSTES > ATALHOS).
+- Abrir o launcher de novo só traz a janela que já está aberta para a frente.
+- AJUSTES > MODS: liga e desliga mods da pasta mods sem apagar nada.
+- O próprio VILAUNCHER se atualiza pelas releases de
+  github.com/felipeandrade08/vilauncher.
+
+FUNDO PERSONALIZADO
+AJUSTES > Trocar fundo > escolha qualquer imagem PNG ou JPG.
+
+ONDE FICAM AS CONFIGURAÇÕES
+%APPDATA%\VILAUNCHER\config.json
+Os .cmd originais do pacote Larp continuam funcionando: o launcher
+grava o mesmo game-dir.txt que o configure.cmd.
+
+O launcher não contém nem baixa arquivos do jogo.

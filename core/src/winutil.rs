@@ -334,8 +334,8 @@ fn base64(data: &[u8]) -> String {
 /// Garante uma janela so. Se o launcher ja estiver aberto, traz a janela dele
 /// para frente e devolve `false`.
 #[cfg(windows)]
-pub fn single_instance(window_title: &str) -> bool {
-    use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
+pub fn single_instance(window_title: &str, focus_existing: bool) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError};
     use windows_sys::Win32::System::Threading::CreateMutexW;
     use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, SW_RESTORE, SetForegroundWindow, ShowWindow};
     let name: Vec<u16> = "Local\\VILAUNCHER-instancia".encode_utf16().chain(Some(0)).collect();
@@ -343,6 +343,11 @@ pub fn single_instance(window_title: &str) -> bool {
         let h = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
         if h.is_null() || GetLastError() != ERROR_ALREADY_EXISTS {
             return true; // o handle fica aberto ate o processo sair
+        }
+        // nao segura o mutex do outro processo, senao ele nunca some
+        CloseHandle(h);
+        if !focus_existing {
+            return false;
         }
         let title: Vec<u16> = window_title.encode_utf16().chain(Some(0)).collect();
         let w = FindWindowW(std::ptr::null(), title.as_ptr());
@@ -355,7 +360,7 @@ pub fn single_instance(window_title: &str) -> bool {
 }
 
 #[cfg(not(windows))]
-pub fn single_instance(_window_title: &str) -> bool {
+pub fn single_instance(_window_title: &str, _focus_existing: bool) -> bool {
     true
 }
 
@@ -367,6 +372,16 @@ mod tests {
         assert_eq!(super::base64(b"Ma"), "TWE=");
         assert_eq!(super::base64(b"M"), "TQ==");
         assert_eq!(super::base64(b"hello world"), "aGVsbG8gd29ybGQ=");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_basics() {
+        assert!(drives().iter().any(|d| d.to_string_lossy().starts_with('C')), "{:?}", drives());
+        assert!(free_space(std::path::Path::new("C:\\")).unwrap_or(0) > 0);
+        assert_eq!(shortcut_paths().len(), 2, "{:?}", shortcut_paths());
+        let stamp = local_stamp();
+        assert!(stamp.starts_with("20"), "{stamp}");
     }
 
     #[test]

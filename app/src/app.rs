@@ -8,7 +8,10 @@ use std::time::{Duration, Instant};
 use egui::{Color32, CornerRadius, Rect, RichText, Stroke, Ui, UiBuilder, pos2, vec2};
 use vilauncher_core::backup::{self, Backup};
 use vilauncher_core::diagnose::{self, Diagnosis};
-use vilauncher_core::gpu::{self, Gpu, Vendor};
+use vilauncher_core::gpu::Vendor;
+use vilauncher_core::mods::{self, Mod};
+use vilauncher_core::optimize::{self, Goal, Profile};
+use vilauncher_core::sysinfo::{self, PcInfo};
 use vilauncher_core::launch;
 use vilauncher_core::update;
 use vilauncher_core::scan::{self, ScanState};
@@ -16,13 +19,14 @@ use vilauncher_core::settings::{self, Channel, Console, Input, Settings};
 use vilauncher_core::validate::{self, Check, Fix, Level};
 use vilauncher_core::{GAME_EXE, RELEASES_PAGE, Runtime, config_dir, human_bytes, tail_lines, winutil};
 
-use crate::tasks::{self, Game, Shared, Upd, Updater, shared};
+use crate::tasks::{self, Game, SelfUpd, SelfUpdater, Shared, Upd, Updater, shared};
 use crate::theme::*;
 use crate::widgets::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Play,
+    Perf,
     Check,
     Update,
     Settings,
@@ -34,6 +38,7 @@ enum Modal {
     ConfirmPlay(Vec<Check>),
     ConfirmClearCache,
     ConfirmRestore(Backup),
+    ConfirmSelfUpdate(vilauncher_core::update::Release, vilauncher_core::update::Asset),
     NothingFound,
 }
 
@@ -41,7 +46,7 @@ pub struct App {
     cfg_dir: PathBuf,
     s: Settings,
     rt: Option<Runtime>,
-    gpus: Vec<Gpu>,
+    pc: PcInfo,
     tab: Tab,
     bg: Option<egui::TextureHandle>,
     checks: Shared<Option<Vec<Check>>>,
@@ -60,6 +65,9 @@ pub struct App {
     backups: Vec<Backup>,
     show_all_backups: bool,
     shortcuts_ok: bool,
+    mods: Vec<Mod>,
+    selfupd: SelfUpdater,
+    last_tab: Option<Tab>,
 }
 
 fn exe_dir() -> PathBuf {
@@ -74,7 +82,8 @@ impl App {
         setup(&cc.egui_ctx);
         let cfg_dir = config_dir();
         let mut s = Settings::load(&cfg_dir);
-        let gpus = gpu::list();
+        let pc = sysinfo::detect();
+        let gpus = pc.gpus.clone();
 
         // Onde esta o runtime: o salvo, a pasta do launcher, ou Larp\ ao lado dele.
         let here = exe_dir();
@@ -96,7 +105,7 @@ impl App {
             cfg_dir,
             s,
             rt,
-            gpus,
+            pc,
             tab: Tab::Play,
             bg: None,
             checks: shared(None),
@@ -114,7 +123,18 @@ impl App {
             backups: Vec::new(),
             show_all_backups: false,
             shortcuts_ok: winutil::shortcuts_exist(),
+            mods: Vec::new(),
+            selfupd: SelfUpdater::default(),
+            last_tab: None,
         };
+        // plano de energia que ficou trocado (launcher fechado com o jogo aberto)
+        if let Some(g) = app.s.plan_to_restore.take() {
+            sysinfo::set_power_plan(&g);
+            app.pc.power_plan = None;
+        }
+        if app.s.self_update {
+            app.selfupd.check(&cc.egui_ctx);
+        }
         app.refresh_backups();
         if let Some(p) = app.s.background.clone() {
             app.bg = load_background(&cc.egui_ctx, &p);
@@ -149,13 +169,20 @@ impl App {
     }
 
     fn vram_gb(&self) -> u32 {
-        self.gpus.first().map(|g| g.vram_gb()).unwrap_or(0)
+        self.pc.vram_gb()
     }
     fn nvidia(&self) -> bool {
-        self.gpus.first().is_some_and(|g| g.vendor == Vendor::Nvidia)
+        self.pc.gpu().is_some_and(|g| g.vendor == Vendor::Nvidia)
     }
     fn console(&self) -> Console {
-        self.s.console.unwrap_or(Console::recommended(self.vram_gb()))
+        self.s.console.unwrap_or_else(|| if self.s.optimize { self.profile().console } else { Console::recommended(self.vram_gb()) })
+    }
+    fn profile(&self) -> Profile {
+        optimize::recommend(&self.pc, self.s.goal)
+    }
+    /// Limite de streaming que vai valer: o escolhido em Ajustes, senao o do otimizador.
+    fn stream_budget(&self) -> Option<u32> {
+        self.s.stream_budget.or_else(|| if self.s.optimize { self.profile().stream_budget } else { None })
     }
     fn channel(&self) -> Channel {
         self.s.channel.unwrap_or_default()
@@ -164,12 +191,35 @@ impl App {
         validate::recommended_heap_mb(self.vram_gb())
     }
 
+    /// Plano de energia de alto desempenho enquanto o jogo roda.
+    fn power_boost_on(&mut self) {
+        if !self.s.power_boost {
+            return;
+        }
+        let Some(fast) = self.pc.fast_plan.clone() else { return };
+        let Some(cur) = sysinfo::active_plan() else { return };
+        if sysinfo::is_fast_plan(&cur.guid) {
+            return;
+        }
+        if sysinfo::set_power_plan(&fast) {
+            self.s.plan_to_restore = Some(cur.guid);
+            self.save();
+        }
+    }
+
+    fn power_boost_off(&mut self) {
+        if let Some(g) = self.s.plan_to_restore.take() {
+            sysinfo::set_power_plan(&g);
+            self.save();
+        }
+    }
+
     fn refresh_backups(&mut self) {
         self.backups = self.rt.as_ref().map(backup::list).unwrap_or_default();
     }
 
     fn recheck(&mut self, ctx: &egui::Context) {
-        tasks::start_checks(ctx, self.checks.clone(), self.checks_busy.clone(), self.rt.clone(), self.s.game_dir.clone(), self.s.clone(), self.gpus.clone());
+        tasks::start_checks(ctx, self.checks.clone(), self.checks_busy.clone(), self.rt.clone(), self.s.game_dir.clone(), self.s.clone(), self.pc.gpus.clone());
     }
 
     fn current_checks(&self) -> Vec<Check> {
@@ -275,6 +325,25 @@ impl App {
             }
             Fix::ClearCache => self.modal = Some(Modal::ConfirmClearCache),
             Fix::OpenReleases => winutil::open_url(RELEASES_PAGE),
+            Fix::EnableHags => {
+                self.job_label = Some("Ligando o agendamento de GPU…");
+                tasks::enable_hags(ctx, self.job.clone());
+                self.toast("Confirme o pedido de administrador do Windows.", GOLD);
+            }
+            Fix::EnableGameMode => match sysinfo::enable_game_mode() {
+                Ok(()) => {
+                    self.pc.game_mode = Some(true);
+                    self.toast("Modo de Jogo ligado.", OK);
+                }
+                Err(e) => self.info("Não foi possível ligar", e, ERR),
+            },
+            Fix::DefenderExclude => {
+                if let Some(rt) = &self.rt {
+                    self.job_label = Some("Configurando o Windows Defender…");
+                    tasks::defender_exclude(ctx, rt.cache().join("pipelines"), self.job.clone());
+                    self.toast("Confirme o pedido de administrador do Windows.", GOLD);
+                }
+            }
         }
     }
 
@@ -309,11 +378,13 @@ impl App {
                 Err(e) => self.toast(format!("Backup dos saves falhou: {e}"), WARN),
             }
         }
-        let plan = launch::plan(&rt, &game, &self.s, self.console());
+        let extra = if self.s.optimize { self.profile().env() } else { Vec::new() };
+        let plan = launch::plan(&rt, &game, &self.s, self.console(), &extra, self.stream_budget());
         let log = rt.logs().join("vilauncher-ultimo.log");
         match launch::spawn(&plan, &log) {
             Ok(child) => {
                 self.game = Some(Game::start(ctx, child, log));
+                self.power_boost_on();
                 self.toast("Jogo iniciado!", OK);
                 if self.s.close_on_play {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -381,6 +452,7 @@ impl App {
             self.job_label = None;
             self.refresh_backups();
             self.shortcuts_ok = winutil::shortcuts_exist();
+            self.pc = sysinfo::detect();
             match r {
                 Ok(m) => self.toast(m, OK),
                 Err(e) => self.modal = Some(Modal::Info { title: "Não deu certo".into(), body: e, color: ERR }),
@@ -397,12 +469,14 @@ impl App {
             ctx.request_repaint_after(Duration::from_millis(500));
             if let Some(code) = g.finished() {
                 finished = Some((code, g.started.elapsed(), g.launcher_log.clone(), g.started_wall));
-            } else if !g.shaders_ready && g.last_poll.elapsed() > Duration::from_secs(1) {
+            } else if g.phase != launch::ShaderPhase::Ready && g.last_poll.elapsed() > Duration::from_secs(1) {
                 g.last_poll = Instant::now();
                 if let Some(rt) = &self.rt {
                     let pl = rt.play_log();
-                    if g.fresh(&pl) && tail_lines(&pl, 400).is_some_and(|l| l.iter().any(|x| x.contains(launch::SHADERS_READY))) {
-                        g.shaders_ready = true;
+                    if g.fresh(&pl) {
+                        if let Some(lines) = tail_lines(&pl, 2000) {
+                            g.phase = launch::shader_phase(&lines);
+                        }
                     }
                 }
             }
@@ -413,6 +487,7 @@ impl App {
             let play = rt.as_ref().map(|r| r.play_log()).filter(|p| fresh(p));
             let crashes = rt.as_ref().map(|r| r.crashes_log()).filter(|p| fresh(p));
             self.game = None;
+            self.power_boost_off();
             match code {
                 Some(0) => self.toast("Jogo fechado.", MUTED),
                 None => self.toast("Jogo encerrado.", MUTED),
@@ -432,6 +507,29 @@ impl App {
                     let shown = shown.split_off(len.saturating_sub(40));
                     self.modal = Some(Modal::Diagnosis { d, code: Some(c), log: shown, log_path: play.or(Some(launcher_log)) });
                 }
+            }
+        }
+
+        match self.selfupd.get() {
+            SelfUpd::Checking | SelfUpd::Downloading => ctx.request_repaint_after(Duration::from_millis(150)),
+            SelfUpd::Installed(exe) => {
+                *self.selfupd.state.lock().unwrap() = SelfUpd::Idle;
+                if self.game.is_some() {
+                    self.toast("VILAUNCHER atualizado: a nova versão abre na próxima vez.", OK);
+                } else if std::process::Command::new(&exe).arg("--depois-de-atualizar").spawn().is_ok() {
+                    self.save();
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                } else {
+                    self.toast("VILAUNCHER atualizado: abra de novo para usar a nova versão.", OK);
+                }
+            }
+            _ => {}
+        }
+        if self.last_tab != Some(self.tab) {
+            self.last_tab = Some(self.tab);
+            if self.tab == Tab::Settings {
+                self.refresh_backups();
+                self.mods = self.rt.as_ref().map(mods::list).unwrap_or_default();
             }
         }
 
@@ -515,7 +613,7 @@ impl App {
         }
 
         let gb = self.vram_gb();
-        let rec = Console::recommended(gb);
+        let rec = if self.s.optimize { self.profile().console } else { Console::recommended(gb) };
         card(ui, Some("COMO JOGAR"), |ui| {
             egui::Grid::new("como").num_columns(2).spacing(vec2(14.0, 10.0)).show(ui, |ui| {
                 ui.label(RichText::new("Perfil").color(MUTED));
@@ -561,8 +659,15 @@ impl App {
         let ctx = ui.ctx().clone();
         let running = self.game.is_some();
         let (label, sub) = match &self.game {
-            Some(g) if g.shaders_ready => ("JOGO ABERTO".to_string(), "Shaders prontos. Bom jogo!".to_string()),
-            Some(g) => ("JOGO ABERTO".to_string(), format!("Compilando shaders: o controle libera em 100%  ·  {}s", g.started.elapsed().as_secs())),
+            Some(g) => {
+                let secs = g.started.elapsed().as_secs();
+                let sub = match g.phase {
+                    launch::ShaderPhase::Ready => "Shaders prontos. Bom jogo!".to_string(),
+                    launch::ShaderPhase::Queued(n) => format!("Preparando {} shaders: o controle libera em 100%  ·  {}:{:02}", fmt_thousands(n), secs / 60, secs % 60),
+                    launch::ShaderPhase::Starting => format!("Iniciando…  ·  {}:{:02}", secs / 60, secs % 60),
+                };
+                ("JOGO ABERTO".to_string(), sub)
+            }
             None => ("JOGAR".to_string(), format!("{}  ·  {}", self.console().label(), self.s.input.label())),
         };
         if play_button(ui, &label, &sub, !running).clicked() {
@@ -634,6 +739,125 @@ impl App {
         });
     }
 
+    fn tab_perf(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        let pc = self.pc.clone();
+        card(ui, Some("SEU PC"), |ui| {
+            egui::Grid::new("pc").num_columns(2).spacing(vec2(14.0, 6.0)).show(ui, |ui| {
+                let row = |ui: &mut Ui, k: &str, v: String| {
+                    ui.label(RichText::new(k).color(MUTED));
+                    ui.add(egui::Label::new(RichText::new(v).size(14.0)).truncate());
+                    ui.end_row();
+                };
+                match pc.gpu() {
+                    Some(g) => row(ui, "Placa de vídeo", format!("{}  ·  {} GB", g.name, g.vram_gb())),
+                    None => row(ui, "Placa de vídeo", "não identificada".into()),
+                }
+                if let Some(g) = pc.gpu() {
+                    row(ui, "Geração", optimize::generation(&g.name).label().to_string());
+                }
+                let cpu = if pc.cpu.is_empty() { "—".to_string() } else { pc.cpu.clone() };
+                row(ui, "Processador", format!("{cpu}  ·  {} threads", pc.threads));
+                row(ui, "Memória", if pc.ram_gb > 0 { format!("{} GB", pc.ram_gb) } else { "—".into() });
+                row(ui, "Monitor", pc.display.as_ref().map(|d| format!("{}x{} a {} Hz", d.width, d.height, d.hz)).unwrap_or("—".into()));
+                if pc.laptop {
+                    row(ui, "Notebook", if pc.on_battery { "na bateria".into() } else { "na tomada".into() });
+                }
+            });
+        });
+
+        card(ui, Some("OTIMIZAÇÃO AUTOMÁTICA"), |ui| {
+            if toggle(ui, &mut self.s.optimize, "Ajustar o jogo pelo meu PC").changed() {
+                self.save();
+            }
+            if self.s.optimize {
+                let mut g = self.s.goal;
+                if segmented(ui, &mut g, &[(Goal::Fps, "Mais FPS", Some("Imagem um pouco mais suave, jogo mais fluido")), (Goal::Balanced, "Equilibrado", None), (Goal::Quality, "Mais qualidade", Some("Imagem mais nítida, menos FPS"))]) {
+                    self.s.goal = g;
+                    self.save();
+                }
+                ui.label(RichText::new("Estas opções valem sobre o menu F10 do jogo. Para ajustar tudo pelo F10, desligue a otimização.").size(12.0).color(MUTED));
+            } else {
+                ui.label(RichText::new("Desligado: o jogo usa o que estiver no menu F10.").size(12.5).color(MUTED));
+            }
+        });
+
+        if self.s.optimize {
+            let p = self.profile();
+            card(ui, Some("O QUE VAI SER USADO"), |ui| {
+                let row = |ui: &mut Ui, label: &str, value: &str, why: &str| {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(label).font(bold(14.0)));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            chip(ui, value, TEAL);
+                        });
+                    });
+                    ui.label(RichText::new(why).size(12.0).color(MUTED));
+                    ui.add_space(2.0);
+                };
+                let console_why = if self.s.console.is_some() { "Escolhido por você na aba Jogar." } else { "Pela quantidade de VRAM da placa." };
+                row(ui, "Perfil", self.console().label(), console_why);
+                match self.stream_budget() {
+                    Some(mb) => row(ui, "Limite de streaming", &format!("{mb} MB"), if self.s.stream_budget.is_some() { "Escolhido por você em Ajustes." } else { "Evita encher a VRAM ao andar pelo mapa." }),
+                    None => row(ui, "Limite de streaming", "Automático", "Placa com VRAM de sobra."),
+                }
+                for t in &p.tweaks {
+                    row(ui, t.label, &t.shown, &t.why);
+                }
+            });
+            if !p.notes.is_empty() {
+                card(ui, Some("DICAS PARA O SEU PC"), |ui| {
+                    let w = ui.available_width() - 36.0;
+                    for n in &p.notes {
+                        ui.horizontal_top(|ui| {
+                            status_dot(ui, Level::Warn);
+                            ui.vertical(|ui| {
+                                ui.set_max_width(w);
+                                ui.label(RichText::new(n).size(13.0));
+                            });
+                        });
+                    }
+                });
+            }
+        }
+
+        card(ui, Some("WINDOWS"), |ui| {
+            let mut fix = None;
+            let w = ui.available_width() - 36.0;
+            for c in validate::system_checks(&pc) {
+                ui.horizontal_top(|ui| {
+                    status_dot(ui, c.level);
+                    ui.vertical(|ui| {
+                        ui.set_max_width(w);
+                        ui.label(RichText::new(&c.title).font(bold(14.0)));
+                        ui.label(RichText::new(&c.detail).size(12.5).color(MUTED));
+                        if let Some(f) = &c.fix {
+                            let show = c.level >= Level::Warn || (c.fix == Some(Fix::DefenderExclude) && self.rt.is_some());
+                            if show && button(ui, &f.label()).clicked() {
+                                fix = Some(f.clone());
+                            }
+                        }
+                    });
+                });
+            }
+            ui.separator();
+            ui.add_enabled_ui(pc.fast_plan.is_some(), |ui| {
+                if toggle(ui, &mut self.s.power_boost, "Plano de energia \"Alto desempenho\" enquanto joga").changed() {
+                    self.save();
+                }
+            });
+            let txt = match (&pc.fast_plan, &pc.power_plan) {
+                (None, _) => "Este PC não tem o plano Alto desempenho (comum em notebooks novos); o Windows já ajusta sozinho.".to_string(),
+                (Some(_), Some(p)) => format!("Volta para \"{}\" quando o jogo fecha.", p.name),
+                (Some(_), None) => "Volta para o plano anterior quando o jogo fecha.".to_string(),
+            };
+            ui.label(RichText::new(txt).size(12.0).color(MUTED));
+            if let Some(f) = fix {
+                self.apply_fix(&ctx, f);
+            }
+        });
+    }
+
     fn tab_check(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         let busy = *self.checks_busy.lock().unwrap();
@@ -673,9 +897,11 @@ impl App {
                 .inner_margin(egui::Margin::same(12))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
+                    let w = ui.available_width() - 36.0;
                     ui.horizontal_top(|ui| {
                         status_dot(ui, c.level);
                         ui.vertical(|ui| {
+                            ui.set_max_width(w);
                             ui.label(RichText::new(&c.title).font(bold(15.0)));
                             ui.label(RichText::new(&c.detail).size(13.0).color(MUTED));
                             if let Some(f) = &c.fix {
@@ -847,6 +1073,7 @@ impl App {
             ui.horizontal(|ui| {
                 ui.label("Orçamento de streaming");
                 let text = self.s.stream_budget.map(|v| format!("{v} MB")).unwrap_or("Automático".into());
+                ui.spacing_mut().combo_width = 140.0;
                 let before = self.s.stream_budget;
                 egui::ComboBox::from_id_salt("budget").selected_text(text).show_ui(ui, |ui| {
                     ui.selectable_value(&mut self.s.stream_budget, None, "Automático");
@@ -858,6 +1085,10 @@ impl App {
                     self.save();
                 }
             });
+            if self.s.stream_budget.is_none() {
+                let eff = self.stream_budget().map(|v| format!("{v} MB")).unwrap_or("o padrão do LarpCity".into());
+                ui.label(RichText::new(format!("Automático agora usa {eff} (aba Desempenho).")).size(12.5).color(TEAL));
+            }
             let tip = match gb {
                 0 => "Recomendado: 2500 para 8–12 GB, Automático para 16 GB+.".to_string(),
                 g if g <= 6 => format!("Para {g} GB de VRAM a documentação recomenda 1500."),
@@ -946,6 +1177,48 @@ impl App {
             });
         }
 
+        card(ui, Some("MODS"), |ui| match self.rt.clone() {
+            None => {
+                ui.label(RichText::new("Configure o LarpCity primeiro.").color(MUTED));
+            }
+            Some(rt) => {
+                if toggle(ui, &mut self.s.no_mods, "Não carregar nenhum mod").changed() {
+                    self.save();
+                }
+                if self.mods.is_empty() {
+                    ui.label(RichText::new("Nenhum mod. Coloque arquivos .dll ou .asi na pasta mods.").size(12.5).color(MUTED));
+                }
+                let mut toggled = None;
+                for m in &self.mods {
+                    ui.horizontal(|ui| {
+                        let mut on = m.enabled;
+                        if toggle(ui, &mut on, &m.name).changed() {
+                            toggled = Some((m.clone(), on));
+                        }
+                        ui.label(RichText::new(human_bytes(m.bytes)).size(12.0).color(MUTED));
+                    });
+                }
+                if let Some((m, on)) = toggled {
+                    if self.game.is_some() {
+                        self.info("Feche o jogo", "Os mods só podem ser ligados ou desligados com o jogo fechado.", WARN);
+                    } else if let Err(e) = mods::set_enabled(&m, on) {
+                        self.info("Não foi possível mudar o mod", e, ERR);
+                    }
+                    self.mods = mods::list(&rt);
+                }
+                ui.horizontal(|ui| {
+                    if button(ui, "Abrir pasta mods").clicked() {
+                        let _ = std::fs::create_dir_all(mods::dir(&rt));
+                        winutil::open_path(&mods::dir(&rt));
+                    }
+                    if button(ui, "Atualizar lista").clicked() {
+                        self.mods = mods::list(&rt);
+                    }
+                });
+                ui.label(RichText::new("Desligar só renomeia o arquivo (.desligado): nada é apagado.").size(12.0).color(MUTED));
+            }
+        });
+
         card(ui, Some("APARÊNCIA"), |ui| {
             ui.horizontal(|ui| {
                 if accent_button(ui, "Trocar fundo").clicked() {
@@ -1026,7 +1299,43 @@ impl App {
 
         card(ui, Some("SOBRE"), |ui| {
             ui.label(RichText::new(format!("VILAUNCHER {}", env!("CARGO_PKG_VERSION"))).font(bold(15.0)));
-            ui.label(RichText::new("Launcher para o LarpCity (GPL-3.0). Não contém nem baixa arquivos do jogo: use a sua própria cópia.").size(12.5).color(MUTED));
+            if toggle(ui, &mut self.s.self_update, "Procurar novas versões do VILAUNCHER ao abrir").changed() {
+                self.save();
+            }
+            ui.horizontal(|ui| match self.selfupd.get() {
+                SelfUpd::Checking => {
+                    ui.add(egui::Spinner::new().color(PINK));
+                    ui.label("Procurando…");
+                }
+                SelfUpd::Available(r, a) => {
+                    if accent_button(ui, &format!("Atualizar para {}", r.tag_name)).clicked() {
+                        self.modal = Some(Modal::ConfirmSelfUpdate(r, a));
+                    }
+                }
+                SelfUpd::Downloading => {
+                    let d = self.selfupd.progress.done.load(Ordering::Relaxed);
+                    let t = self.selfupd.progress.total.load(Ordering::Relaxed).max(1);
+                    ui.add(egui::ProgressBar::new(d as f32 / t as f32).fill(PINK).desired_width(260.0));
+                }
+                other => {
+                    if button(ui, "Procurar atualização").clicked() {
+                        self.selfupd.check(&ctx);
+                    }
+                    match other {
+                        SelfUpd::UpToDate => {
+                            ui.label(RichText::new("Você está na versão mais nova.").size(12.5).color(OK));
+                        }
+                        SelfUpd::Error(e) => {
+                            ui.label(RichText::new(e.lines().next().unwrap_or("")).size(12.0).color(WARN));
+                        }
+                        _ => {}
+                    }
+                }
+            });
+            if ui.link("github.com/felipeandrade08/vilauncher").clicked() {
+                winutil::open_url(vilauncher_core::selfupdate::PAGE);
+            }
+            ui.label(RichText::new("Launcher para o LarpCity. Não contém nem baixa arquivos do jogo: use a sua própria cópia.").size(12.5).color(MUTED));
             if ui.link("github.com/larpcity/larp").clicked() {
                 winutil::open_url("https://github.com/larpcity/larp");
             }
@@ -1114,6 +1423,24 @@ impl App {
                             }
                         });
                     }
+                    Modal::ConfirmSelfUpdate(r, a) => {
+                        ui.label(RichText::new(format!("Atualizar o VILAUNCHER para {}?", r.tag_name)).font(bold(20.0)));
+                        let notes: String = r.body().lines().filter(|l| !l.trim().is_empty()).take(8).collect::<Vec<_>>().join("\n");
+                        if !notes.is_empty() {
+                            ui.label(RichText::new(notes).size(12.5).color(MUTED));
+                        }
+                        ui.label(format!("O launcher baixa {} do seu repositório, confere o SHA-256 e reabre sozinho.", human_bytes(a.size)));
+                        ui.horizontal(|ui| {
+                            if accent_button(ui, "Atualizar e reabrir").clicked() {
+                                keep = false;
+                                let (r, a) = (r.clone(), a.clone());
+                                action = Some(Box::new(move |app, c| app.selfupd.install(c, r, a)));
+                            }
+                            if button(ui, "Depois").clicked() {
+                                keep = false;
+                            }
+                        });
+                    }
                     Modal::ConfirmRestore(b) => {
                         ui.label(RichText::new("Restaurar este backup?").font(bold(20.0)));
                         ui.label(format!("Os saves voltam para como estavam em {} ({}).", b.when, b.reason.map(|r| r.label()).unwrap_or("backup")));
@@ -1195,6 +1522,7 @@ impl App {
                 }
             }
             Tab::Update => matches!(self.upd.get(), Upd::Available(..) | Upd::NotInstalled(..)).then_some(GOLD),
+            Tab::Perf => validate::system_checks(&self.pc).iter().any(|c| c.level == Level::Warn).then_some(WARN),
             _ => None,
         }
     }
@@ -1202,12 +1530,12 @@ impl App {
     fn tabs(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-            for (t, label) in [(Tab::Play, "JOGAR"), (Tab::Check, "VERIFICAÇÃO"), (Tab::Update, "ATUALIZAÇÕES"), (Tab::Settings, "AJUSTES")] {
+            for (t, label) in [(Tab::Play, "JOGAR"), (Tab::Perf, "DESEMPENHO"), (Tab::Check, "VERIFICAR"), (Tab::Update, "ATUALIZAR"), (Tab::Settings, "AJUSTES")] {
                 let sel = self.tab == t;
-                let text = RichText::new(label).font(bold(13.5)).extra_letter_spacing(0.8).color(if sel { Color32::WHITE } else { MUTED });
+                let text = RichText::new(label).font(bold(12.5)).extra_letter_spacing(0.5).color(if sel { Color32::WHITE } else { MUTED });
                 let b = egui::Button::new(text)
                     .corner_radius(CornerRadius::same(18))
-                    .min_size(vec2(0.0, 34.0))
+                    .min_size(vec2(0.0, 32.0))
                     .fill(if sel { PINK.gamma_multiply(0.85) } else { Color32::from_rgba_unmultiplied(255, 255, 255, 10) })
                     .stroke(if sel { Stroke::new(1.0, GOLD.gamma_multiply(0.7)) } else { Stroke::NONE });
                 let r = ui.add(b);
@@ -1223,8 +1551,13 @@ impl App {
 
     fn footer(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            if let Some(g) = self.gpus.first() {
+            if let Some(g) = self.pc.gpu() {
                 chip(ui, &format!("{}  ·  {} GB", g.name, g.vram_gb()), LAVENDER);
+            }
+            if let SelfUpd::Available(r, a) = self.selfupd.get() {
+                if chip(ui, &format!("VILAUNCHER {} disponível", r.tag_name), PINK).interact(egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    self.modal = Some(Modal::ConfirmSelfUpdate(r, a));
+                }
             }
             match self.upd.get() {
                 Upd::UpToDate(r) => {
@@ -1239,6 +1572,19 @@ impl App {
             }
         });
     }
+}
+
+/// 95120 -> "95.120"
+fn fmt_thousands(n: u64) -> String {
+    let s = n.to_string();
+    let mut out = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i) % 3 == 0 {
+            out.push('.');
+        }
+        out.push(c);
+    }
+    out
 }
 
 fn load_background(ctx: &egui::Context, path: &Path) -> Option<egui::TextureHandle> {
@@ -1303,6 +1649,7 @@ impl eframe::App for App {
                 ui.set_width(ui.available_width() - 8.0);
                 match self.tab {
                     Tab::Play => self.tab_play(ui),
+                    Tab::Perf => self.tab_perf(ui),
                     Tab::Check => self.tab_check(ui),
                     Tab::Update => self.tab_update(ui),
                     Tab::Settings => self.tab_settings(ui),

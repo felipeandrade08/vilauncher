@@ -1,0 +1,57 @@
+name: Release
+
+# Publica uma versao quando uma tag vX.Y.Z e enviada:
+#   git tag v1.2.0 && git push origin v1.2.0
+# O VILAUNCHER instalado nos PCs procura essas releases para se atualizar.
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Conferir versao
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}".TrimStart('v')
+          $ver = (Select-String -Path app/Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          if ($tag -ne $ver) { throw "A tag $tag nao bate com a versao $ver de app/Cargo.toml" }
+      - name: Testes
+        run: cargo test -p vilauncher-core
+      - name: Compilar
+        run: cargo build --release -p vilauncher
+      - name: Empacotar
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/release/vilauncher.exe dist/VILAUNCHER.exe
+          Copy-Item packaging/LEIA-ME.txt dist/
+          Compress-Archive -Path dist/VILAUNCHER.exe, dist/LEIA-ME.txt -DestinationPath "dist/VILAUNCHER-$tag-windows.zip"
+          $exe = (Get-FileHash dist/VILAUNCHER.exe -Algorithm SHA256).Hash
+          $zip = (Get-FileHash "dist/VILAUNCHER-$tag-windows.zip" -Algorithm SHA256).Hash
+          $notes = @(
+            "VILAUNCHER $tag para Windows.",
+            "",
+            "Baixe o zip, extraia e abra o VILAUNCHER.exe. Quem já tem o launcher recebe esta versão sozinho.",
+            "",
+            "| Arquivo | SHA-256 |",
+            "|---|---|",
+            "| VILAUNCHER.exe | ``$exe`` |",
+            "| VILAUNCHER-$tag-windows.zip | ``$zip`` |"
+          ) -join "`n"
+          Set-Content -Path dist/notes.md -Value $notes -Encoding utf8
+      - name: Publicar release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          gh release create $tag dist/VILAUNCHER.exe "dist/VILAUNCHER-$tag-windows.zip" --title "VILAUNCHER $tag" --notes-file dist/notes.md
