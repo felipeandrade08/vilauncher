@@ -12,17 +12,79 @@ pub fn toggle(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
             *on = !*on;
             resp.mark_changed();
         }
-        let t = ui.ctx().animate_bool_responsive(resp.id, *on);
-        let bg = lerp(Color32::from_rgb(70, 50, 100), PINK, t);
-        ui.painter().rect_filled(rect, CornerRadius::same(11), bg);
-        let x = egui::lerp(rect.left() + 11.0..=rect.right() - 11.0, t);
-        ui.painter().circle_filled(egui::pos2(x, rect.center().y), 8.0, Color32::WHITE);
         let l = ui.add(egui::Label::new(RichText::new(label).color(TEXT)).sense(Sense::click()));
         if l.clicked() {
             *on = !*on;
             resp.mark_changed();
         }
+        let hovered = resp.hovered() || l.hovered();
+        if hovered {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        let t = ui.ctx().animate_bool_responsive(resp.id, *on);
+        let bg = lerp(Color32::from_rgb(70, 50, 100), PINK, t);
+        let p = ui.painter();
+        p.rect_filled(rect, CornerRadius::same(11), if hovered { lerp(bg, Color32::WHITE, 0.08) } else { bg });
+        if hovered {
+            p.rect_stroke(rect.expand(1.5), CornerRadius::same(13), Stroke::new(1.0, GOLD.gamma_multiply(0.6)), StrokeKind::Outside);
+        }
+        let x = egui::lerp(rect.left() + 11.0..=rect.right() - 11.0, t);
+        p.circle_filled(egui::pos2(x, rect.center().y + 1.0), 8.0, Color32::from_black_alpha(60));
+        p.circle_filled(egui::pos2(x, rect.center().y), 8.0, Color32::WHITE);
         resp
+    })
+    .inner
+}
+
+/// Cores de um botao em cada estado (parado, mouse em cima, apertado).
+#[derive(Clone, Copy)]
+pub struct Look {
+    pub fill: Color32,
+    pub hover: Color32,
+    pub press: Color32,
+    pub stroke: Color32,
+    pub hover_stroke: Color32,
+}
+
+/// Botao secundario: roxo escuro com borda rosa.
+pub const SECONDARY: Look = Look {
+    fill: Color32::from_rgba_premultiplied(36, 23, 60, 230),
+    hover: Color32::from_rgb(70, 36, 100),
+    press: Color32::from_rgb(110, 34, 92),
+    stroke: Color32::from_rgba_premultiplied(140, 34, 76, 140),
+    hover_stroke: PINK,
+};
+
+/// Botao de destaque: rosa com borda dourada.
+pub const ACCENT: Look = Look {
+    fill: Color32::from_rgb(230, 56, 124),
+    hover: Color32::from_rgb(255, 84, 152),
+    press: Color32::from_rgb(196, 44, 106),
+    stroke: Color32::from_rgba_premultiplied(153, 125, 61, 153),
+    hover_stroke: GOLD,
+};
+
+/// Opcao nao escolhida (pilula apagada).
+const IDLE: Look = Look {
+    fill: Color32::from_rgba_premultiplied(36, 23, 60, 230),
+    hover: Color32::from_rgb(62, 36, 92),
+    press: Color32::from_rgb(90, 40, 110),
+    stroke: Color32::from_rgba_premultiplied(25, 25, 25, 25),
+    hover_stroke: Color32::from_rgba_premultiplied(153, 37, 83, 153),
+};
+
+/// Desenha um botao com as cores de `look` em cada estado,
+/// mantendo o retorno visual de mouse em cima e clique.
+pub fn styled(ui: &mut Ui, look: Look, radius: u8, b: egui::Button) -> Response {
+    ui.scope(|ui| {
+        let w = &mut ui.visuals_mut().widgets;
+        for (v, fill, stroke) in [(&mut w.inactive, look.fill, look.stroke), (&mut w.hovered, look.hover, look.hover_stroke), (&mut w.active, look.press, look.hover_stroke)] {
+            v.weak_bg_fill = fill;
+            v.bg_fill = fill;
+            v.bg_stroke = Stroke::new(1.0, stroke);
+            v.corner_radius = CornerRadius::same(radius);
+        }
+        ui.add(b)
     })
     .inner
 }
@@ -34,15 +96,9 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T,
         ui.spacing_mut().item_spacing.x = 8.0;
         for (v, label, tag) in options {
             let selected = *value == *v;
-            let mut text = RichText::new(*label).size(14.5);
-            text = if selected { text.color(Color32::WHITE).font(bold(14.5)) } else { text.color(MUTED) };
-            let mut b = egui::Button::new(text).corner_radius(CornerRadius::same(16)).min_size(vec2(0.0, 32.0));
-            b = if selected {
-                b.fill(PINK.gamma_multiply(0.85)).stroke(Stroke::new(1.0, GOLD.gamma_multiply(0.7)))
-            } else {
-                b.fill(field()).stroke(Stroke::new(1.0, Color32::from_white_alpha(25)))
-            };
-            let r = ui.add(b);
+            let text = if selected { RichText::new(*label).font(bold(14.5)).color(Color32::WHITE) } else { RichText::new(*label).size(14.5).color(MUTED) };
+            let b = egui::Button::new(text).min_size(vec2(0.0, 32.0));
+            let r = styled(ui, if selected { ACCENT } else { IDLE }, 16, b);
             let r = if let Some(t) = tag { r.on_hover_text(*t) } else { r };
             if r.clicked() && !selected {
                 *value = *v;
@@ -55,22 +111,38 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T,
 
 /// Botao secundario arredondado.
 pub fn button(ui: &mut Ui, label: &str) -> Response {
-    ui.add(
-        egui::Button::new(RichText::new(label).size(14.0))
-            .corner_radius(CornerRadius::same(10))
-            .fill(field())
-            .stroke(Stroke::new(1.0, PINK.gamma_multiply(0.55))),
-    )
+    styled(ui, SECONDARY, 10, egui::Button::new(RichText::new(label).size(14.0)))
+}
+
+/// Botao secundario pequeno (para listas: Usar, Restaurar, Parar).
+pub fn small_button(ui: &mut Ui, label: &str) -> Response {
+    ui.scope(|ui| {
+        ui.spacing_mut().button_padding = vec2(10.0, 3.0);
+        styled(ui, SECONDARY, 8, egui::Button::new(RichText::new(label).size(13.0)).min_size(vec2(0.0, 24.0)))
+    })
+    .inner
 }
 
 /// Botao de destaque (rosa).
 pub fn accent_button(ui: &mut Ui, label: &str) -> Response {
-    ui.add(
-        egui::Button::new(RichText::new(label).size(14.5).font(bold(14.5)).color(Color32::WHITE))
-            .corner_radius(CornerRadius::same(10))
-            .fill(PINK.gamma_multiply(0.9))
-            .stroke(Stroke::new(1.0, GOLD.gamma_multiply(0.6))),
-    )
+    styled(ui, ACCENT, 10, egui::Button::new(RichText::new(label).font(bold(14.5)).color(Color32::WHITE)))
+}
+
+/// Aba do topo (pilula).
+pub fn tab_button(ui: &mut Ui, label: &str, selected: bool) -> Response {
+    let text = RichText::new(label).font(bold(13.5)).extra_letter_spacing(0.8).color(if selected { Color32::WHITE } else { MUTED });
+    let look = if selected {
+        ACCENT
+    } else {
+        Look {
+            fill: Color32::from_white_alpha(10),
+            hover: Color32::from_white_alpha(24),
+            press: Color32::from_white_alpha(36),
+            stroke: Color32::TRANSPARENT,
+            hover_stroke: Color32::from_white_alpha(40),
+        }
+    };
+    styled(ui, look, 18, egui::Button::new(text).min_size(vec2(0.0, 34.0)))
 }
 
 /// Cartao de vidro com titulo opcional.

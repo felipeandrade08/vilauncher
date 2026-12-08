@@ -1,0 +1,53 @@
+# Compila o VILAUNCHER.exe no Windows e publica uma release no GitHub.
+# Roda quando uma tag v* e enviada (ex.: git tag v1.1.1 && git push origin v1.1.1),
+# ou manualmente pela aba Actions (so compila e guarda o .exe como artefato).
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Testes
+        run: cargo test -p vilauncher-core
+
+      - name: Compilar
+        run: cargo build --release --locked
+
+      - name: Preparar arquivos
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/release/vilauncher.exe dist/VILAUNCHER.exe
+          Compress-Archive -Path dist/VILAUNCHER.exe -DestinationPath dist/VILAUNCHER-windows.zip
+          (Get-FileHash dist/VILAUNCHER.exe -Algorithm SHA256).Hash.ToLower() + "  VILAUNCHER.exe" | Out-File -Encoding ascii dist/SHA256.txt
+          Get-Content dist/SHA256.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VILAUNCHER
+          path: dist/*
+
+      - name: Publicar release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/VILAUNCHER.exe dist/VILAUNCHER-windows.zip dist/SHA256.txt \
+            --title "VILAUNCHER ${GITHUB_REF_NAME#v}" \
+            --notes-file .github/release-notes.md

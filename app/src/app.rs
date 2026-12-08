@@ -20,6 +20,11 @@ use crate::tasks::{self, Game, Shared, Upd, Updater, shared};
 use crate::theme::*;
 use crate::widgets::*;
 
+/// Quanto tempo o aviso (toast) fica na tela, e a duracao da entrada e da saida.
+const TOAST_SECS: f32 = 5.0;
+const TOAST_FADE_IN: f32 = 0.2;
+const TOAST_FADE_OUT: f32 = 0.45;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Play,
@@ -351,7 +356,9 @@ impl App {
                 if games.is_empty() && runtimes.is_empty() {
                     self.modal = Some(Modal::NothingFound);
                 } else {
-                    self.toast(format!("Busca concluída: {} jogo(s) e {} LarpCity encontrados.", games.len(), runtimes.len()), OK);
+                    let n = games.len();
+                    let jogos = if n == 1 { "1 jogo".to_string() } else { format!("{n} jogos") };
+                    self.toast(format!("Busca concluída: {jogos} e {} LarpCity encontrados.", runtimes.len()), OK);
                 }
                 if self.rt.is_some() && !self.upd.busy() && matches!(self.upd.get(), Upd::NotInstalled(..)) {
                     self.upd.check(ctx, self.channel(), self.rt.clone());
@@ -436,10 +443,13 @@ impl App {
         }
 
         if let Some((_, _, t)) = &self.toast {
-            if t.elapsed() > Duration::from_secs(5) {
+            let e = t.elapsed().as_secs_f32();
+            if e > TOAST_SECS {
                 self.toast = None;
+            } else if !(TOAST_FADE_IN..=TOAST_SECS - TOAST_FADE_OUT).contains(&e) {
+                ctx.request_repaint(); // animando
             } else {
-                ctx.request_repaint_after(Duration::from_millis(250));
+                ctx.request_repaint_after(Duration::from_secs_f32(TOAST_SECS - TOAST_FADE_OUT - e));
             }
         }
     }
@@ -596,7 +606,7 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.add(egui::Spinner::new().color(PINK));
                     ui.label(RichText::new(format!("Procurando no seu PC…  {} pastas", st.folders_seen.load(Ordering::Relaxed))).font(bold(14.0)));
-                    if ui.small_button("Parar").clicked() {
+                    if small_button(ui, "Parar").clicked() {
                         st.cancel.store(true, Ordering::Relaxed);
                     }
                 });
@@ -606,12 +616,12 @@ impl App {
             for g in &games {
                 let selected = self.s.game_dir.as_ref() == Some(g);
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("JOGO").font(bold(11.0)).color(PINK));
+                    kind_tag(ui, "JOGO", PINK);
                     ui.add(egui::Label::new(RichText::new(g.display().to_string()).size(13.0)).truncate());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if selected {
                             ui.label(RichText::new("em uso").color(OK).size(12.5));
-                        } else if ui.small_button("Usar").clicked() {
+                        } else if small_button(ui, "Usar").clicked() {
                             self.set_game(&ctx, g.clone());
                         }
                     });
@@ -620,12 +630,12 @@ impl App {
             for r in &runtimes {
                 let selected = self.rt.as_ref().is_some_and(|x| &x.root == r);
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("LARP").font(bold(11.0)).color(TEAL));
+                    kind_tag(ui, "LARP", TEAL);
                     ui.add(egui::Label::new(RichText::new(r.display().to_string()).size(13.0)).truncate());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if selected {
                             ui.label(RichText::new("em uso").color(OK).size(12.5));
-                        } else if ui.small_button("Usar").clicked() {
+                        } else if small_button(ui, "Usar").clicked() {
                             self.set_runtime(&ctx, r.clone());
                         }
                     });
@@ -648,8 +658,10 @@ impl App {
                     status_dot(ui, Level::Ok);
                     ui.label(RichText::new("Tudo certo para jogar").font(bold(18.0)).color(OK));
                 } else {
-                    let c = if checks.iter().any(|c| c.level == Level::Error) { ERR } else { WARN };
-                    ui.label(RichText::new(format!("{problems} ponto(s) para resolver")).font(bold(18.0)).color(c));
+                    let worst = if checks.iter().any(|c| c.level == Level::Error) { Level::Error } else { Level::Warn };
+                    status_dot(ui, worst);
+                    let txt = if problems == 1 { "1 ponto para resolver".to_string() } else { format!("{problems} pontos para resolver") };
+                    ui.label(RichText::new(txt).font(bold(18.0)).color(status_color(worst)));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.add_enabled_ui(!busy, |ui| button(ui, "Verificar de novo")).inner.clicked() {
@@ -810,7 +822,10 @@ impl App {
                 }
             }
             Upd::Error(e) => {
-                ui.label(RichText::new("Não foi possível atualizar").font(bold(16.0)).color(ERR));
+                ui.horizontal(|ui| {
+                    status_dot(ui, Level::Error);
+                    ui.label(RichText::new("Não foi possível atualizar").font(bold(16.0)).color(ERR));
+                });
                 ui.label(RichText::new(e).size(13.0).color(MUTED));
                 ui.horizontal(|ui| {
                     if accent_button(ui, "Tentar de novo").clicked() {
@@ -903,7 +918,7 @@ impl App {
                                 ui.label(RichText::new(b.reason.map(|r| r.label()).unwrap_or("")).size(12.5).color(MUTED));
                                 ui.label(RichText::new(human_bytes(b.bytes)).size(12.5).color(MUTED));
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if ui.small_button("Restaurar").clicked() {
+                                    if small_button(ui, "Restaurar").clicked() {
                                         restore = Some(b.clone());
                                     }
                                 });
@@ -1039,7 +1054,7 @@ impl App {
         let Some(modal) = self.modal.take() else { return };
         let mut keep = true;
         let mut action: Option<Box<dyn FnOnce(&mut App, &egui::Context)>> = None;
-        egui::Modal::new(egui::Id::new("modal"))
+        let resp = egui::Modal::new(egui::Id::unique("modal"))
             .frame(egui::Frame::new().fill(Color32::from_rgb(26, 14, 48)).stroke(Stroke::new(1.0, PINK.gamma_multiply(0.6))).corner_radius(CornerRadius::same(18)).inner_margin(egui::Margin::same(22)))
             .backdrop_color(Color32::from_black_alpha(150))
             .show(ctx, |ui| {
@@ -1176,6 +1191,10 @@ impl App {
                     }
                 }
             });
+        // Esc ou clique fora fecham (nas confirmacoes, equivale a cancelar)
+        if resp.should_close() && action.is_none() {
+            keep = false;
+        }
         if keep {
             self.modal = Some(modal);
         }
@@ -1203,16 +1222,12 @@ impl App {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             for (t, label) in [(Tab::Play, "JOGAR"), (Tab::Check, "VERIFICAÇÃO"), (Tab::Update, "ATUALIZAÇÕES"), (Tab::Settings, "AJUSTES")] {
-                let sel = self.tab == t;
-                let text = RichText::new(label).font(bold(13.5)).extra_letter_spacing(0.8).color(if sel { Color32::WHITE } else { MUTED });
-                let b = egui::Button::new(text)
-                    .corner_radius(CornerRadius::same(18))
-                    .min_size(vec2(0.0, 34.0))
-                    .fill(if sel { PINK.gamma_multiply(0.85) } else { Color32::from_rgba_unmultiplied(255, 255, 255, 10) })
-                    .stroke(if sel { Stroke::new(1.0, GOLD.gamma_multiply(0.7)) } else { Stroke::NONE });
-                let r = ui.add(b);
+                let r = tab_button(ui, label, self.tab == t);
                 if let Some(c) = self.badge(t) {
-                    ui.painter().circle_filled(r.rect.right_top() + vec2(-6.0, 6.0), 5.0, c);
+                    // bolinha de aviso com anel escuro para destacar da pilula
+                    let p = r.rect.right_top() + vec2(-5.0, 5.0);
+                    ui.painter().circle_filled(p, 6.5, Color32::from_rgb(16, 8, 32));
+                    ui.painter().circle_filled(p, 4.5, c);
                 }
                 if r.clicked() {
                     self.tab = t;
@@ -1239,6 +1254,14 @@ impl App {
             }
         });
     }
+}
+
+/// Etiqueta de largura fixa (JOGO / LARP) para os caminhos ficarem alinhados.
+fn kind_tag(ui: &mut Ui, text: &str, color: Color32) {
+    ui.allocate_ui_with_layout(vec2(40.0, 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        ui.set_min_width(40.0);
+        ui.label(RichText::new(text).font(bold(11.0)).color(color).extra_letter_spacing(0.6));
+    });
 }
 
 fn load_background(ctx: &egui::Context, path: &Path) -> Option<egui::TextureHandle> {
@@ -1300,7 +1323,7 @@ impl eframe::App for App {
             self.tabs(ui);
             ui.add_space(2.0);
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                ui.set_width(ui.available_width() - 8.0);
+                ui.set_width(ui.available_width() - 2.0); // alinha os cartoes com o botao JOGAR
                 match self.tab {
                     Tab::Play => self.tab_play(ui),
                     Tab::Check => self.tab_check(ui),
@@ -1316,12 +1339,17 @@ impl eframe::App for App {
         let foot = Rect::from_min_max(pos2(left, screen.bottom() - 44.0), pos2(screen.right() - 20.0, screen.bottom() - 8.0));
         ui.scope_builder(UiBuilder::new().max_rect(foot), |ui| self.footer(ui));
 
-        if let Some((msg, color, _)) = &self.toast {
-            let galley = painter.layout(msg.clone(), egui::FontId::proportional(15.0), TEXT, 520.0);
+        if let Some((msg, color, t0)) = &self.toast {
+            // entra subindo e some aos poucos
+            let e = t0.elapsed().as_secs_f32();
+            let a = (e / TOAST_FADE_IN).min((TOAST_SECS - e) / TOAST_FADE_OUT).clamp(0.0, 1.0);
+            let ease = 1.0 - (1.0 - a).powi(3);
+            let galley = painter.layout(msg.clone(), egui::FontId::proportional(15.0), TEXT.gamma_multiply(a), 520.0);
             let size = galley.size() + vec2(36.0, 22.0);
-            let r = Rect::from_center_size(pos2(screen.center().x + screen.width() * 0.2, screen.bottom() - 80.0), size);
-            painter.rect_filled(r, CornerRadius::same(14), Color32::from_rgba_unmultiplied(24, 12, 44, 240));
-            painter.rect_stroke(r, CornerRadius::same(14), Stroke::new(1.5, *color), egui::StrokeKind::Inside);
+            let r = Rect::from_center_size(pos2(screen.center().x + screen.width() * 0.2, screen.bottom() - 80.0 + (1.0 - ease) * 14.0), size);
+            painter.rect_filled(r.translate(vec2(0.0, 4.0)).expand(2.0), CornerRadius::same(16), Color32::from_black_alpha((70.0 * a) as u8));
+            painter.rect_filled(r, CornerRadius::same(14), Color32::from_rgba_unmultiplied(24, 12, 44, (240.0 * a) as u8));
+            painter.rect_stroke(r, CornerRadius::same(14), Stroke::new(1.5, color.gamma_multiply(a)), egui::StrokeKind::Inside);
             painter.galley(r.min + vec2(18.0, 11.0), galley, TEXT);
         }
 

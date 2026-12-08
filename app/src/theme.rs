@@ -105,6 +105,13 @@ pub fn setup(ctx: &egui::Context) {
         v.widgets.hovered.bg_stroke = Stroke::new(1.0, PINK);
         v.widgets.active.weak_bg_fill = PINK.gamma_multiply(0.7);
         v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, Color32::from_white_alpha(18));
+        v.interact_cursor = Some(egui::CursorIcon::PointingHand);
+        // barra de rolagem fina e sempre visivel: mostra que tem mais conteudo embaixo
+        s.spacing.scroll = egui::style::ScrollStyle { dormant_background_opacity: 0.0, active_background_opacity: 0.35, ..egui::style::ScrollStyle::thin() };
+        // a alca da barra usa bg_fill (os botoes usam weak_bg_fill)
+        v.widgets.inactive.bg_fill = Color32::from_rgba_unmultiplied(255, 62, 138, 110);
+        v.widgets.hovered.bg_fill = Color32::from_rgba_unmultiplied(255, 62, 138, 190);
+        v.widgets.active.bg_fill = PINK;
         s.spacing.item_spacing = vec2(10.0, 10.0);
         s.spacing.button_padding = vec2(14.0, 7.0);
         s.spacing.interact_size.y = 30.0;
@@ -220,35 +227,26 @@ pub fn sunset(painter: &egui::Painter, r: Rect, time: f64) {
         let tw = (0.5 + 0.5 * ((time * 1.3 + i as f64) as f32).sin()) * 140.0 + 60.0;
         painter.circle_filled(p, 1.1, Color32::from_white_alpha(tw as u8));
     }
-    // sol com faixas
+    // brilho do sol: degrade radial continuo (sem aneis visiveis)
     let rad = r.height() * 0.24;
     let c = pos2(r.left() + r.width() * 0.62, horizon);
-    let steps = 120;
-    for i in 0..steps {
-        let y0 = c.y - rad + rad * i as f32 / steps as f32;
-        let y1 = c.y - rad + rad * (i + 1) as f32 / steps as f32;
-        let t = (c.y - (y0 + y1) / 2.0) / rad; // 1 no topo, 0 no horizonte
-        // faixas recortadas na metade de baixo
-        let k = 1.0 - t;
-        if k > 0.45 {
-            let band = ((k - 0.45) * 9.0).fract();
-            if band < 0.18 + (k - 0.45) * 0.9 {
-                continue;
-            }
-        }
-        let dy = c.y - (y0 + y1) / 2.0;
-        let half = (rad * rad - dy * dy).max(0.0).sqrt();
-        let col = lerp(Color32::from_rgb(255, 62, 138), Color32::from_rgb(255, 228, 120), t);
-        painter.rect_filled(Rect::from_x_y_ranges((c.x - half)..=(c.x + half), y0..=y1 + 0.6), 0.0, col);
-    }
-    // brilho do sol
-    for i in 0..6 {
-        let a = 26 - i * 4;
-        painter.circle_filled(c, rad * (1.05 + i as f32 * 0.12), Color32::from_rgba_unmultiplied(255, 90, 150, a as u8));
-    }
+    let glow = |a: u8| Color32::from_rgba_unmultiplied(255, 90, 150, a);
+    radial(painter, c, &[(0.0, glow(70)), (rad, glow(62)), (rad * 1.3, glow(30)), (rad * 1.65, glow(10)), (rad * 2.0, glow(0))]);
+    // sol com faixas: cada faixa e um trapezio que segue o circulo, sem serrilhado
+    sun_disc(painter, c, rad);
     // mar
     let sea = Rect::from_x_y_ranges(r.x_range(), horizon..=r.bottom());
-    vgradient(painter, sea, &[(0.0, Color32::from_rgb(70, 22, 96)), (0.4, Color32::from_rgb(30, 12, 58)), (1.0, Color32::from_rgb(10, 6, 22))]);
+    // o topo do mar comeca perto da cor do ceu, para o horizonte nao virar uma linha dura
+    vgradient(
+        painter,
+        sea,
+        &[
+            (0.0, Color32::from_rgb(150, 48, 112)),
+            (0.1, Color32::from_rgb(70, 22, 96)),
+            (0.45, Color32::from_rgb(30, 12, 58)),
+            (1.0, Color32::from_rgb(10, 6, 22)),
+        ],
+    );
     for i in 0..14 {
         let y = horizon + 6.0 + i as f32 * (6.0 + i as f32 * 1.6);
         let w = rad * 2.1 * (1.0 - i as f32 * 0.05) * (0.85 + 0.15 * ((time * 0.8 + i as f64) as f32).sin());
@@ -259,6 +257,9 @@ pub fn sunset(painter: &egui::Painter, r: Rect, time: f64) {
             Color32::from_rgba_unmultiplied(255, 120, 160, a),
         );
     }
+    // nevoa no horizonte: suaviza a linha entre o ceu e o mar
+    let haze = |a: u8| Color32::from_rgba_unmultiplied(255, 130, 165, a);
+    vgradient(painter, Rect::from_x_y_ranges(r.x_range(), (horizon - 28.0)..=(horizon + 22.0)), &[(0.0, haze(0)), (0.56, haze(48)), (1.0, haze(0))]);
     // linha da costa e palmeiras
     let ink = Color32::from_rgb(12, 6, 24);
     let mut island = Vec::new();
@@ -266,7 +267,7 @@ pub fn sunset(painter: &egui::Painter, r: Rect, time: f64) {
     for i in 0..=30 {
         let t = i as f32 / 30.0;
         let x = ix0 + (ix1 - ix0) * t;
-        let y = horizon + 6.0 - (t * std::f32::consts::PI).sin().powf(0.6) * 22.0 - t * 6.0;
+        let y = horizon + 6.0 - (t * std::f32::consts::PI).sin().max(0.0).powf(0.6) * 22.0 - t * 6.0;
         island.push(pos2(x, y));
     }
     island.push(pos2(ix1, horizon + 14.0));
@@ -275,6 +276,70 @@ pub fn sunset(painter: &egui::Painter, r: Rect, time: f64) {
     palm(painter, pos2(r.right() - 110.0, horizon - 8.0), r.height() * 0.40, -1.0, time, ink);
     palm(painter, pos2(r.right() - 250.0, horizon - 2.0), r.height() * 0.27, 1.0, time + 1.7, ink);
     palm(painter, pos2(r.right() - 30.0, horizon - 4.0), r.height() * 0.5, -1.0, time + 0.6, ink);
+}
+
+/// Degrade radial: aneis concentricos (raio, cor) ligados por uma malha.
+fn radial(painter: &egui::Painter, c: Pos2, stops: &[(f32, Color32)]) {
+    const SEG: u32 = 96;
+    let mut m = Mesh::default();
+    for &(rad, col) in stops {
+        for i in 0..SEG {
+            let a = std::f32::consts::TAU * i as f32 / SEG as f32;
+            m.colored_vertex(c + vec2(a.cos(), a.sin()) * rad, col);
+        }
+    }
+    for ring in 0..stops.len() as u32 - 1 {
+        let (a, b) = (ring * SEG, (ring + 1) * SEG);
+        for i in 0..SEG {
+            let j = (i + 1) % SEG;
+            m.add_triangle(a + i, a + j, b + i);
+            m.add_triangle(a + j, b + j, b + i);
+        }
+    }
+    painter.add(Shape::mesh(m));
+}
+
+/// Metade de cima do sol, com degrade e as faixas recortadas na parte de baixo.
+/// Feito como malha (bordas seguem o circulo) com contorno suavizado.
+fn sun_disc(painter: &egui::Painter, c: Pos2, rad: f32) {
+    let visible = |k: f32| k <= 0.45 || ((k - 0.45) * 9.0).fract() >= 0.18 + (k - 0.45) * 0.9;
+    let color = |t: f32| lerp(Color32::from_rgb(255, 62, 138), Color32::from_rgb(255, 228, 120), t);
+    let half = |y: f32| (rad * rad - (c.y - y).powi(2)).max(0.0).sqrt();
+    let steps = (rad * 1.5) as usize;
+    let mut seg: Vec<f32> = Vec::new();
+    let flush = |seg: &mut Vec<f32>| {
+        if seg.len() >= 2 {
+            let mut m = Mesh::default();
+            for &y in seg.iter() {
+                let col = color((c.y - y) / rad);
+                m.colored_vertex(pos2(c.x - half(y), y), col);
+                m.colored_vertex(pos2(c.x + half(y), y), col);
+            }
+            for i in 0..seg.len() as u32 - 1 {
+                let b = i * 2;
+                m.add_triangle(b, b + 1, b + 2);
+                m.add_triangle(b + 1, b + 3, b + 2);
+            }
+            painter.add(Shape::mesh(m));
+            // contorno fino para suavizar a borda curva
+            for w in seg.windows(2) {
+                let col = color((c.y - w[0]) / rad).gamma_multiply(0.7);
+                for s in [-1.0f32, 1.0] {
+                    painter.line_segment([pos2(c.x + s * half(w[0]), w[0]), pos2(c.x + s * half(w[1]), w[1])], Stroke::new(1.0, col));
+                }
+            }
+        }
+        seg.clear();
+    };
+    for i in 0..=steps {
+        let y = c.y - rad + rad * i as f32 / steps as f32;
+        if visible(1.0 - (c.y - y) / rad) {
+            seg.push(y);
+        } else {
+            flush(&mut seg);
+        }
+    }
+    flush(&mut seg);
 }
 
 fn bez(p: [Pos2; 4], t: f32) -> Pos2 {
