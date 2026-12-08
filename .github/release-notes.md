@@ -1,14 +1,16 @@
 ## O que mudou
 
-**Painel de desempenho**
-- **Ao vivo** (aba Jogar, com o jogo aberto): FPS e tempo por quadro, placa de vídeo (uso, temperatura, consumo em watts e clock), VRAM, RAM e uso do processador, atualizados a cada segundo.
-- O FPS vem do próprio LarpCity (o `play.log`, a cada 5 segundos) e só conta depois que os shaders terminam de compilar.
-- Temperatura, consumo e clock da placa vêm do driver da NVIDIA (NVML). Em placas AMD e Intel, o uso e a VRAM vêm do LarpCity.
-- **Última sessão** (topo da aba Jogar): FPS médio, pior trecho e máximo, temperatura máxima da placa, VRAM e RAM no pico, processador e os gráficos usados.
-- **Histórico de desempenho** (Ajustes): média de FPS por configuração de gráficos nesta placa, a melhor primeiro, com botão **Usar** para reaplicar.
-- Ao fechar o jogo, o aviso mostra o FPS médio da sessão.
+**larp-amd dentro do launcher**
+- Em Atualizações, a nova escolha **Versão do jogo**: **LarpCity** (o projeto principal, com os canais NVIDIA e AMD de teste) ou **larp-amd**, o fork da comunidade feito para Radeon RX 6000, 7000 e 9000.
+- Cada versão fica na sua própria pasta (`Larp\` e `Larp-AMD\`), com cache e saves separados. Trocar de uma para a outra não mexe na outra.
+- O larp-amd é baixado da release que o autor marca como a mais recente (testes e versões retiradas ficam de fora) e só é instalado se o SHA-256 bater com o das notas.
+- **Opções do larp-amd** em Ajustes, as mesmas do launcher dele: limite de FPS (60 por padrão), correção de travamento AMD, largura de onda dos shaders, versão da geração FSR, mouse do Darner e dados de travamento da placa.
+- Gráficos se adaptam: no larp-amd somem MVFG, DittoSR e 5x/6x, e aparece o **AMD Anti-Lag 2** nas Radeon.
+- O painel de desempenho lê o FPS do larp-amd do lugar certo.
+- Numa placa AMD usando o LarpCity, o launcher sugere o larp-amd.
 
-A temperatura do processador ainda não aparece: o Windows não informa sem um programa como HWiNFO ou MSI Afterburner. A leitura pelo RivaTuner/Afterburner vem numa próxima versão.
+**Correção**
+- Cada aba tem a sua rolagem: antes uma aba abria rolada onde a outra tinha parado.
 
 ## Como usar
 

@@ -83,12 +83,20 @@ pub const TEXTURE: Opt = Opt {
     choices: &[c("full", "Completo"), c("1 level down", "1 nível abaixo"), c("2 levels down", "2 níveis abaixo")],
 };
 
-pub const ALL: [Opt; 6] = [UPSCALER, MODE, FRAME_GENERATION, GENERATOR, REFLEX, TEXTURE];
+/// So no larp-amd: AMD Radeon Anti-Lag 2 (desliga sozinho com geracao de quadros).
+pub const ANTILAG: Opt = Opt {
+    key: "antilag2",
+    label: "AMD Anti-Lag 2",
+    default_label: "Padrão (desligado)",
+    choices: &[c("on", "Ligado"), c("off", "Desligado")],
+};
+
+pub const ALL: [Opt; 7] = [UPSCALER, MODE, FRAME_GENERATION, GENERATOR, REFLEX, TEXTURE, ANTILAG];
 
 /// Os valores escolhidos, na ordem de [`ALL`]. `None` = padrao do LarpCity.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Picture {
-    pub values: [Option<&'static str>; 6],
+    pub values: [Option<&'static str>; 7],
 }
 
 impl Picture {
@@ -208,6 +216,14 @@ impl Picture {
                 });
             }
         }
+        if sup.fork {
+            if matches!(self.get(&GENERATOR), Some("mvfg" | "ditto")) {
+                out.push("O larp-amd não tem MVFG nem DittoSR: use FSR ou DLSS.".into());
+            }
+            if self.get(&UPSCALER) == Some("dittosr") {
+                out.push("O larp-amd não tem DittoSR: use FSR ou DLSS.".into());
+            }
+        }
         // dois proxies ao mesmo tempo (o mod pede um so)
         if sup.sm86.is_some() && sup.mfg_unlocker && sup.unlocker_dll.as_ref().is_some_and(|p| p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("winmm.dll"))) {
             out.push("O DLSSG for SM86 e o MFG Unlocker externo (winmm.dll) são dois proxies: use um só. Desligue o MFG Unlocker.".into());
@@ -271,6 +287,8 @@ pub struct Support {
     pub streamline: Option<PathBuf>,
     /// Mod DLSSG for SM86 instalado em Larp\bin (geracao DLSS nas RTX 20/30).
     pub sm86: Option<crate::sm86::Installed>,
+    /// larp-amd: sem DittoSR e MVFG, geracao ate 4x, com Anti-Lag 2.
+    pub fork: bool,
 }
 
 /// Arquivos do Streamline que o LarpCity pede para o MFG Unlocker externo.
@@ -278,11 +296,15 @@ pub const STREAMLINE_FILES: &[&str] = &["sl.interposer.dll", "sl.common.dll", "s
 
 impl Support {
     pub fn new(gpu: Option<&Gpu>, rt: Option<&Runtime>, mfg_unlocker: bool) -> Self {
-        let mut s = Support { mfg_unlocker, ..Default::default() };
+        Self::for_flavor(gpu, rt, mfg_unlocker, crate::settings::Flavor::LarpCity)
+    }
+
+    pub fn for_flavor(gpu: Option<&Gpu>, rt: Option<&Runtime>, mfg_unlocker: bool, flavor: crate::settings::Flavor) -> Self {
+        let mut s = Support { mfg_unlocker, fork: flavor == crate::settings::Flavor::LarpAmd, ..Default::default() };
         if let Some(rt) = rt {
             let bin = rt.bin();
             s.fsr = bin.join("fsr").is_dir();
-            s.dittosr = bin.join("dittosr").is_dir();
+            s.dittosr = !s.fork && bin.join("dittosr").is_dir();
             s.unlocker_dll = unlocker_dirs(rt)
                 .into_iter()
                 .flat_map(|d| [d.join("winmm.dll"), d.join("MFGUnlocker.dll")])
@@ -313,6 +335,9 @@ impl Support {
                 _ => 0,
             };
         }
+        if s.fork {
+            s.dlss_fg_max = s.dlss_fg_max.min(4);
+        }
         s
     }
 
@@ -326,7 +351,7 @@ impl Support {
             "ditto" => {
                 if self.dittosr { 2 } else { 0 }
             }
-            "mvfg" => 6,
+            "mvfg" if !self.fork => 6,
             _ => 0,
         }
     }
@@ -339,6 +364,17 @@ impl Support {
             ("upscaler", "dittosr") => self.dittosr,
             ("frame_generator", g) => self.max_multiplier(g) > 0,
             ("reflex", _) => self.reflex,
+            ("antilag2", _) => self.fork && self.vendor == Some(Vendor::Amd),
+            ("frame_generation", m) if self.fork => !matches!(m, "5x" | "6x"),
+            _ => true,
+        }
+    }
+
+    /// A opcao aparece nessa versao/placa?
+    pub fn shows(&self, opt: &Opt) -> bool {
+        match opt.key {
+            "reflex" => self.reflex,
+            "antilag2" => self.fork && self.vendor == Some(Vendor::Amd),
             _ => true,
         }
     }
@@ -397,7 +433,7 @@ pub fn recommend(hw: &Hardware, sup: &Support) -> Picture {
         p.set(&FRAME_GENERATION, Some("2x"));
         let generator = if sup.dlss_fg_max >= 2 {
             "dlss"
-        } else if sup.fsr {
+        } else if sup.fsr || sup.fork {
             "fsr"
         } else {
             "mvfg"
@@ -550,6 +586,26 @@ mod tests {
         assert!(s.unlocker_missing().is_empty());
         assert!(!sup("AMD Radeon RX 7800 XT", false).dlss_sr);
         assert!(!sup("AMD Radeon RX 7800 XT", false).reflex);
+    }
+
+    #[test]
+    fn larp_amd_has_fewer_options() {
+        let g = Gpu::new("AMD Radeon RX 7800 XT", 16 << 30);
+        let mut s = Support::for_flavor(Some(&g), None, false, crate::settings::Flavor::LarpAmd);
+        s.fsr = true;
+        assert!(s.shows(&ANTILAG) && s.allows(&ANTILAG, "on"));
+        assert!(!s.allows(&GENERATOR, "mvfg"));
+        assert!(!s.allows(&FRAME_GENERATION, "6x"));
+        let p = recommend(&hw("AMD Radeon RX 7800 XT", 16), &s);
+        assert_eq!(p.get(&GENERATOR), Some("fsr"));
+        let mut q = Picture::default();
+        q.set(&GENERATOR, Some("mvfg"));
+        q.set(&FRAME_GENERATION, Some("2x"));
+        assert!(q.problems(&s).iter().any(|m| m.contains("não tem MVFG")));
+        let city = Support::new(Some(&g), None, false);
+        assert!(!city.shows(&ANTILAG));
+        let rtx = Support::for_flavor(Some(&Gpu::new("NVIDIA GeForce RTX 5090", 32 << 30)), None, true, crate::settings::Flavor::LarpAmd);
+        assert_eq!(rtx.dlss_fg_max, 4);
     }
 
     #[test]

@@ -15,7 +15,7 @@ use vilauncher_core::launch;
 use vilauncher_core::perf::{History, Session};
 use vilauncher_core::update;
 use vilauncher_core::scan::{self, ScanState};
-use vilauncher_core::settings::{self, Channel, Console, Input, Settings};
+use vilauncher_core::settings::{self, Channel, Console, Flavor, Input, Settings};
 use vilauncher_core::validate::{self, Check, Fix, Level};
 use vilauncher_core::{GAME_EXE, RELEASES_PAGE, Runtime, config_dir, human_bytes, tail_lines, winutil};
 
@@ -78,6 +78,19 @@ pub struct App {
     shortcuts_ok: bool,
 }
 
+/// Onde procurar a pasta da versao: a salva e as padroes ao lado do launcher.
+fn runtime_candidates(s: &Settings, f: Flavor, here: &Path) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = s.root(f).cloned().into_iter().collect();
+    match f {
+        Flavor::LarpCity => {
+            v.extend([here.to_path_buf(), here.join("Larp")]);
+            v.extend(here.parent().map(Path::to_path_buf));
+        }
+        Flavor::LarpAmd => v.push(here.join(f.folder())),
+    }
+    v
+}
+
 fn exe_dir() -> PathBuf {
     std::env::current_exe()
         .ok()
@@ -95,11 +108,7 @@ impl App {
 
         // Onde esta o runtime: o salvo, a pasta do launcher, ou Larp\ ao lado dele.
         let here = exe_dir();
-        let rt = [s.larp_root.clone(), Some(here.clone()), Some(here.join("Larp")), here.parent().map(Path::to_path_buf)]
-            .into_iter()
-            .flatten()
-            .find(|p| Runtime::looks_valid(p))
-            .map(Runtime::new);
+        let rt = runtime_candidates(&s, s.flavor, &here).into_iter().find(|p| Runtime::looks_valid(p)).map(Runtime::new);
 
         if s.game_dir.as_ref().is_none_or(|g| !g.join(GAME_EXE).is_file()) {
             s.game_dir = rt.as_ref().and_then(|r| settings::read_game_dir_txt(&r.game_dir_txt())).filter(|g| g.join(GAME_EXE).is_file());
@@ -109,7 +118,7 @@ impl App {
         }
 
         let mut app = Self {
-            install_target: rt.as_ref().map(|r| r.root.clone()).unwrap_or_else(|| here.join("Larp")),
+            install_target: rt.as_ref().map(|r| r.root.clone()).unwrap_or_else(|| here.join(s.flavor.folder())),
             cfg_dir,
             s,
             rt,
@@ -149,7 +158,7 @@ impl App {
         }
         app.recheck(&cc.egui_ctx);
         if app.s.auto_update || app.rt.is_none() {
-            app.upd.check(&cc.egui_ctx, app.channel(), app.rt.clone());
+            app.upd.check(&cc.egui_ctx, app.channel(), app.s.flavor, app.rt.clone());
             app.upd_handled = false;
         }
         app
@@ -158,7 +167,8 @@ impl App {
     // ------------------------------------------------------------ estado
 
     fn save(&mut self) {
-        self.s.larp_root = self.rt.as_ref().map(|r| r.root.clone());
+        let root = self.rt.as_ref().map(|r| r.root.clone());
+        self.s.set_root(self.s.flavor, root);
         if let Err(e) = self.s.save(&self.cfg_dir) {
             self.toast(format!("Não foi possível salvar as configurações: {e}"), ERR);
         }
@@ -190,7 +200,7 @@ impl App {
 
     /// Rele o settings.ini do jogo (pode ter mudado pelo F10) e o suporte da placa.
     fn refresh_gfx(&mut self) {
-        self.gfx_sup = Support::new(self.gpus.first(), self.rt.as_ref(), self.s.mfg_unlocker);
+        self.gfx_sup = Support::for_flavor(self.gpus.first(), self.rt.as_ref(), self.s.mfg_unlocker, self.s.flavor);
         self.gfx = self.rt.as_ref().map(graphics::load).unwrap_or_default();
     }
 
@@ -200,6 +210,38 @@ impl App {
             self.info("Não foi possível salvar os gráficos", e, ERR);
         }
         self.recheck(ctx);
+    }
+
+    /// Troca entre LarpCity e larp-amd: cada um com a sua pasta, cache e saves.
+    fn switch_flavor(&mut self, ctx: &egui::Context, f: Flavor) {
+        if f == self.s.flavor || self.game.is_some() || self.upd.busy() {
+            return;
+        }
+        self.save(); // guarda a pasta da versao atual
+        self.s.flavor = f;
+        let here = exe_dir();
+        self.rt = runtime_candidates(&self.s, f, &here).into_iter().find(|p| Runtime::looks_valid(p)).map(Runtime::new);
+        self.install_target = self.rt.as_ref().map(|r| r.root.clone()).unwrap_or_else(|| here.join(f.folder()));
+        if let Some(rt) = &self.rt
+            && let Some(g) = &self.s.game_dir
+        {
+            let _ = settings::write_game_dir_txt(&rt.game_dir_txt(), g);
+        }
+        self.save();
+        self.refresh_backups();
+        self.refresh_gfx();
+        self.recheck(ctx);
+        self.upd.check(ctx, self.channel(), f, self.rt.clone());
+        self.upd_handled = false;
+    }
+
+    /// Onde o larp escreve o log de cada sessao: o LarpCity grava logs\play.log;
+    /// no larp-amd o log e a saida do proprio larp.exe (que o launcher guarda).
+    fn session_log(&self, rt: &Runtime, launcher_log: &Path) -> PathBuf {
+        match self.s.flavor {
+            Flavor::LarpCity => rt.play_log(),
+            Flavor::LarpAmd => launcher_log.to_path_buf(),
+        }
     }
 
     fn refresh_backups(&mut self) {
@@ -264,7 +306,7 @@ impl App {
             Fix::InstallRuntime => {
                 self.tab = Tab::Update;
                 if !self.upd.busy() {
-                    self.upd.check(ctx, self.channel(), self.rt.clone());
+                    self.upd.check(ctx, self.channel(), self.s.flavor, self.rt.clone());
                     self.upd_handled = false;
                 }
             }
@@ -353,9 +395,10 @@ impl App {
         let log = rt.logs().join("vilauncher-ultimo.log");
         match launch::spawn(&plan, &log) {
             Ok(child) => {
+                let slog = self.session_log(&rt, &log);
                 self.game = Some(Game::start(ctx, child, log));
                 let gpu = self.gpus.first().map(|g| g.short_name()).unwrap_or_default();
-                self.perf = Some(tasks::PerfWatch::start(ctx, rt.play_log(), gpu, self.gfx.summary(&self.gfx_sup), self.gfx.to_strings()));
+                self.perf = Some(tasks::PerfWatch::start(ctx, slog, gpu, self.gfx.summary(&self.gfx_sup), self.gfx.to_strings()));
                 self.toast("Jogo iniciado!", OK);
                 if self.s.close_on_play {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -398,7 +441,7 @@ impl App {
                     self.toast(format!("Busca concluída: {jogos} e {} LarpCity encontrados.", runtimes.len()), OK);
                 }
                 if self.rt.is_some() && !self.upd.busy() && matches!(self.upd.get(), Upd::NotInstalled(..)) {
-                    self.upd.check(ctx, self.channel(), self.rt.clone());
+                    self.upd.check(ctx, self.channel(), self.s.flavor, self.rt.clone());
                 }
             }
         }
@@ -413,7 +456,7 @@ impl App {
                 } else {
                     self.recheck(ctx);
                 }
-                self.toast(format!("LarpCity {} instalado!", rel.tag_name), OK);
+                self.toast(format!("{} {} instalado!", self.s.flavor.label(), rel.tag_name), OK);
             }
             Upd::Error(_) => self.upd_handled = true,
             _ => {}
@@ -445,7 +488,7 @@ impl App {
             } else if !g.shaders_ready && g.last_poll.elapsed() > Duration::from_secs(1) {
                 g.last_poll = Instant::now();
                 if let Some(rt) = &self.rt {
-                    let pl = rt.play_log();
+                    let pl = if self.s.flavor == Flavor::LarpAmd { g.launcher_log.clone() } else { rt.play_log() };
                     if g.fresh(&pl) && tail_lines(&pl, 400).is_some_and(|l| l.iter().any(|x| x.contains(launch::SHADERS_READY))) {
                         g.shaders_ready = true;
                     }
@@ -563,10 +606,12 @@ impl App {
         });
 
         if self.rt.is_none() {
-            card(ui, Some("LARPCITY"), |ui| {
+            let name = self.s.flavor.label();
+            let title = name.to_uppercase();
+            card(ui, Some(&title), |ui| {
                 ui.horizontal(|ui| {
                     status_dot(ui, Level::Error);
-                    ui.label("O LarpCity (que roda o jogo no PC) não está instalado.");
+                    ui.label(format!("O {name} (que roda o jogo no PC) não está instalado."));
                 });
                 ui.horizontal(|ui| {
                     if accent_button(ui, "Baixar LarpCity").clicked() {
@@ -780,21 +825,47 @@ impl App {
         let state = self.upd.get();
         let source = *self.upd.source.lock().unwrap();
         let note = self.upd.note.lock().unwrap().clone();
-        card(ui, Some("CANAL"), |ui| {
-            let mut ch = self.channel();
-            if segmented(ui, &mut ch, &[(Channel::Nvidia, Channel::Nvidia.label(), None), (Channel::Amd, Channel::Amd.label(), Some("Versão com correções para placas Radeon"))]) && !self.upd.busy() {
-                self.s.channel = Some(ch);
-                self.save();
-                self.upd.check(&ctx, ch, self.rt.clone());
-                self.upd_handled = false;
+        let flavor = self.s.flavor;
+        let amd_gpu = self.gpus.first().is_some_and(|g| g.vendor == Vendor::Amd && !g.integrated);
+        card(ui, Some("VERSÃO DO JOGO"), |ui| {
+            let mut f = flavor;
+            let can = self.game.is_none() && !self.upd.busy();
+            ui.add_enabled_ui(can, |ui| {
+                if segmented(ui, &mut f, &[
+                    (Flavor::LarpCity, "LarpCity", Some("O projeto principal (github.com/larpcity/larp)")),
+                    (Flavor::LarpAmd, "larp-amd", Some("Fork da comunidade feito para placas Radeon (github.com/iceboerg00/larp-amd)")),
+                ]) {
+                    self.switch_flavor(&ctx, f);
+                }
+            });
+            let txt = match self.s.flavor {
+                Flavor::LarpCity => "O projeto principal. Tem os canais NVIDIA e AMD (teste) logo abaixo.",
+                Flavor::LarpAmd => "Fork da comunidade feito para placas Radeon RX 6000, 7000 e 9000 (funciona em NVIDIA também). Fica na sua própria pasta, com cache e saves separados. As opções dele ficam em Ajustes.",
+            };
+            ui.label(RichText::new(txt).size(12.5).color(MUTED));
+            if amd_gpu && self.s.flavor == Flavor::LarpCity {
+                ui.label(RichText::new("Sua placa é AMD: se o LarpCity travar, experimente o larp-amd.").size(12.5).color(GOLD));
             }
         });
+        if self.s.flavor == Flavor::LarpCity {
+            card(ui, Some("CANAL"), |ui| {
+                let mut ch = self.channel();
+                if segmented(ui, &mut ch, &[(Channel::Nvidia, Channel::Nvidia.label(), None), (Channel::Amd, Channel::Amd.label(), Some("Versão com correções para placas Radeon"))]) && !self.upd.busy() {
+                    self.s.channel = Some(ch);
+                    self.save();
+                    self.upd.check(&ctx, ch, self.s.flavor, self.rt.clone());
+                    self.upd_handled = false;
+                }
+            });
+        }
         let show_source = matches!(state, Upd::UpToDate(_) | Upd::Available(..) | Upd::NotInstalled(..));
-        card(ui, Some("LARPCITY"), |ui| match state {
+        let name = self.s.flavor.label();
+        let title = name.to_uppercase();
+        card(ui, Some(&title), |ui| match state {
             Upd::Idle => {
                 ui.label("Clique para procurar a versão mais recente.");
                 if accent_button(ui, "Verificar atualizações").clicked() {
-                    self.upd.check(&ctx, self.channel(), self.rt.clone());
+                    self.upd.check(&ctx, self.channel(), self.s.flavor, self.rt.clone());
                 }
             }
             Upd::Checking => {
@@ -810,7 +881,7 @@ impl App {
                 });
                 ui.horizontal(|ui| {
                     if button(ui, "Verificar de novo").clicked() {
-                        self.upd.check(&ctx, self.channel(), self.rt.clone());
+                        self.upd.check(&ctx, self.channel(), self.s.flavor, self.rt.clone());
                     }
                     if button(ui, "Ver notas da versão").clicked() {
                         winutil::open_url(&rel.html_url);
@@ -845,7 +916,7 @@ impl App {
                 });
             }
             Upd::NotInstalled(rel, asset) => {
-                ui.label(RichText::new(format!("LarpCity {} — pacote completo", rel.tag_name)).font(bold(17.0)));
+                ui.label(RichText::new(format!("{name} {} — pacote completo", rel.tag_name)).font(bold(17.0)));
                 ui.label(RichText::new("Instalar em:").color(MUTED));
                 ui.horizontal(|ui| {
                     ui.add(egui::Label::new(RichText::new(self.install_target.display().to_string()).size(13.5)).truncate());
@@ -857,11 +928,11 @@ impl App {
                     }
                     if button(ui, "Mudar pasta…").clicked() {
                         if let Some(p) = Self::pick_folder("Onde instalar o LarpCity?") {
-                            self.install_target = if Runtime::looks_valid(&p) || p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("larp")) { p } else { p.join("Larp") };
+                            self.install_target = if Runtime::looks_valid(&p) || p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("larp")) { p } else { p.join(self.s.flavor.folder()) };
                         }
                     }
                 });
-                if button(ui, "Já tenho o LarpCity: escolher pasta").clicked() {
+                if button(ui, &format!("Já tenho o {name}: escolher pasta")).clicked() {
                     self.apply_fix(&ctx, Fix::ChooseRuntime);
                 }
             }
@@ -886,7 +957,7 @@ impl App {
             Upd::Done(rel) => {
                 ui.horizontal(|ui| {
                     status_dot(ui, Level::Ok);
-                    ui.label(RichText::new(format!("LarpCity {} instalado!", rel.tag_name)).font(bold(17.0)).color(OK));
+                    ui.label(RichText::new(format!("{name} {} instalado!", rel.tag_name)).font(bold(17.0)).color(OK));
                 });
                 if button(ui, "Ver notas da versão").clicked() {
                     winutil::open_url(&rel.html_url);
@@ -900,7 +971,7 @@ impl App {
                 ui.label(RichText::new(e).size(13.0).color(MUTED));
                 ui.horizontal(|ui| {
                     if accent_button(ui, "Tentar de novo").clicked() {
-                        self.upd.check(&ctx, self.channel(), self.rt.clone());
+                        self.upd.check(&ctx, self.channel(), self.s.flavor, self.rt.clone());
                         self.upd_handled = false;
                     }
                     if button(ui, "Abrir página de releases").clicked() {
@@ -912,6 +983,7 @@ impl App {
         if let Some(src) = source {
             if show_source {
                 let txt = match src {
+                    update::Source::GitHub if flavor == Flavor::LarpAmd => "Fonte: GitHub do larp-amd (iceboerg00), a versão que o autor marca como a mais recente.".to_string(),
                     update::Source::GitHub => "Fonte: GitHub oficial do LarpCity.".to_string(),
                     update::Source::Mirror => "O GitHub não respondeu: usando o espelho oficial no Codeberg (os mesmos arquivos).".to_string(),
                 };
@@ -922,7 +994,11 @@ impl App {
             if toggle(ui, &mut self.s.auto_update, "Procurar atualizações ao abrir").changed() {
                 self.save();
             }
-            ui.label(RichText::new("Downloads só do GitHub oficial do LarpCity (ou do espelho dele no Codeberg), e só instalados se o SHA-256 bater com o publicado na release. Os saves são copiados antes de cada atualização.").size(12.0).color(MUTED));
+            let txt = match self.s.flavor {
+                Flavor::LarpCity => "Downloads só do GitHub oficial do LarpCity (ou do espelho dele no Codeberg), e só instalados se o SHA-256 bater com o publicado na release. Os saves são copiados antes de cada atualização.",
+                Flavor::LarpAmd => "Downloads só do GitHub do larp-amd, e só instalados se o SHA-256 bater com o publicado na release. Os saves são copiados antes de cada atualização.",
+            };
+            ui.label(RichText::new(txt).size(12.0).color(MUTED));
         });
     }
 
@@ -1078,6 +1154,48 @@ impl App {
         });
     }
 
+    /// Opcoes do larp-amd (as mesmas do launcher dele; viram variaveis LARP_* ao abrir).
+    fn amd_card(&mut self, ui: &mut Ui) {
+        let before = self.s.amd.clone();
+        let running = self.game.is_some();
+        card(ui, Some("OPÇÕES DO LARP-AMD"), |ui| {
+            ui.add_enabled_ui(!running, |ui| {
+                egui::Grid::new("larp_amd").num_columns(2).spacing(vec2(14.0, 9.0)).show(ui, |ui| {
+                    let a = &mut self.s.amd;
+                    ui.label(RichText::new("Limite de FPS").size(13.5).color(MUTED));
+                    segmented(ui, &mut a.frame_rate, &[(30, "30", None), (40, "40", None), (60, "60", Some("Padrão do larp-amd"))]);
+                    ui.end_row();
+                    ui.label(RichText::new("Correção AMD").size(13.5).color(MUTED)).on_hover_text("heap_first_lane: corrige o travamento \"device removed\" das RX 6000 logo ao entrar no mundo.");
+                    segmented(ui, &mut a.heap_first_lane, &[(None, "Padrão", Some("Ligada nas RX 6000, desligada nas outras")), (Some(true), "Ligada", Some("Experimente numa RX 7000/9000 que trava jogando")), (Some(false), "Desligada", None)]);
+                    ui.end_row();
+                    ui.label(RichText::new("Largura de onda").size(13.5).color(MUTED));
+                    segmented(ui, &mut a.wave_lanes, &[(None, "Padrão", None), (Some(32), "32", Some("Experimente numa RX 9000 com a tela preta")), (Some(64), "64", None)]);
+                    ui.end_row();
+                    let mut fsr = a.fsr_fg_version.clone().unwrap_or_default();
+                    ui.label(RichText::new("FSR (geração)").size(13.5).color(MUTED));
+                    let fsr_opts: [(&str, &str, Option<&str>); 3] = [("", "Mais nova", None), ("3.1", "3.1", Some("Experimente numa RX 9000 com a tela preta na geração de quadros")), ("4.0", "4.0", None)];
+                    let mut idx = fsr_opts.iter().position(|o| o.0 == fsr).unwrap_or(0);
+                    if segmented(ui, &mut idx, &[(0, fsr_opts[0].1, fsr_opts[0].2), (1, fsr_opts[1].1, fsr_opts[1].2), (2, fsr_opts[2].1, fsr_opts[2].2)]) {
+                        fsr = fsr_opts[idx].0.to_string();
+                        a.fsr_fg_version = (!fsr.is_empty()).then_some(fsr);
+                    }
+                    ui.end_row();
+                });
+                ui.add_space(2.0);
+                toggle(ui, &mut self.s.amd.darner_mouse, "Mouse do Darner (câmera 1:1; F6 solta o mouse)");
+                toggle(ui, &mut self.s.amd.gpu_debug, "Dados de travamento da placa (mais lento: só para mandar log)");
+            });
+            ui.label(RichText::new("Mudar a correção AMD ou a largura de onda traduz todos os shaders de novo no próximo início (20 a 30 minutos).").size(12.0).color(MUTED));
+        });
+        if self.s.amd != before {
+            let recompile = self.s.amd.heap_first_lane != before.heap_first_lane || self.s.amd.wave_lanes != before.wave_lanes;
+            self.save();
+            if recompile {
+                self.toast("Salvo. O próximo início vai recompilar os shaders.", GOLD);
+            }
+        }
+    }
+
     /// Medias por configuracao de graficos, nesta placa.
     fn history_card(&mut self, ui: &mut Ui) {
         let gpu = self.gpus.first().map(|g| g.short_name()).unwrap_or_default();
@@ -1164,7 +1282,7 @@ impl App {
                 ui.add_space(2.0);
                 egui::Grid::new("graficos").num_columns(2).spacing(vec2(14.0, 8.0)).show(ui, |ui| {
                     for opt in graphics::ALL {
-                        if opt.key == graphics::REFLEX.key && !sup.reflex {
+                        if !sup.shows(&opt) {
                             continue;
                         }
                         ui.label(RichText::new(opt.label).size(13.5).color(MUTED));
@@ -1321,6 +1439,9 @@ impl App {
         let gb = self.vram_gb();
         self.pc_card(ui);
         self.graphics_card(ui);
+        if self.s.flavor == Flavor::LarpAmd {
+            self.amd_card(ui);
+        }
         self.history_card(ui);
         card(ui, Some("DESEMPENHO"), |ui| {
             ui.horizontal(|ui| {
@@ -1462,7 +1583,7 @@ impl App {
         card(ui, Some("PASTAS E FERRAMENTAS"), |ui| {
             match self.rt.clone() {
                 Some(rt) => {
-                    ui.add(egui::Label::new(RichText::new(format!("LarpCity: {}", rt.root.display())).size(13.0)).truncate());
+                    ui.add(egui::Label::new(RichText::new(format!("{}: {}", self.s.flavor.label(), rt.root.display())).size(13.0)).truncate());
                     ui.horizontal_wrapped(|ui| {
                         if button(ui, "Pasta Larp").clicked() {
                             winutil::open_path(&rt.root);
@@ -1495,7 +1616,7 @@ impl App {
                     }
                 }
                 None => {
-                    ui.label(RichText::new("LarpCity não configurado.").color(MUTED));
+                    ui.label(RichText::new(format!("{} não configurado.", self.s.flavor.label())).color(MUTED));
                     if button(ui, "Escolher pasta Larp…").clicked() {
                         self.apply_fix(&ctx, Fix::ChooseRuntime);
                     }
@@ -1736,7 +1857,7 @@ impl App {
             }
             match self.upd.get() {
                 Upd::UpToDate(r) => {
-                    chip(ui, &format!("LarpCity {}", r.tag_name), OK);
+                    chip(ui, &format!("{} {}", self.s.flavor.label(), r.tag_name), OK);
                 }
                 Upd::Available(r, _) => {
                     if chip(ui, &format!("Atualização {} disponível", r.tag_name), GOLD).interact(egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {

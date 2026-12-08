@@ -137,6 +137,10 @@ impl Source {
 }
 
 fn fetch_from(url: &str) -> Result<Vec<Release>, String> {
+    fetch_json(url)
+}
+
+fn fetch_json<T: serde::de::DeserializeOwned>(url: &str) -> Result<T, String> {
     let mut resp = agent()
         .get(url)
         .header("Accept", "application/json")
@@ -149,6 +153,26 @@ fn fetch_from(url: &str) -> Result<Vec<Release>, String> {
         .read_to_string()
         .map_err(|e| format!("Resposta incompleta: {e}"))?;
     serde_json::from_str(&text).map_err(|e| format!("Resposta inesperada: {e}"))
+}
+
+/// larp-amd: a release que o autor marca como "Latest" (testes e versoes
+/// retiradas ficam de fora sozinhos) e o zip do pacote completo dela.
+pub fn fetch_larp_amd() -> Result<(Release, Asset), String> {
+    let rel: Release = fetch_json(crate::LARP_AMD_LATEST_API)?;
+    let asset = pick_larp_amd(&rel).ok_or_else(|| format!("A release {} do larp-amd não tem o zip do pacote.", rel.tag_name))?;
+    Ok((rel, asset))
+}
+
+/// O zip do pacote completo (ex.: larp-amd-fix-4.2.zip); nunca o larp.exe solto.
+pub fn pick_larp_amd(rel: &Release) -> Option<Asset> {
+    rel.assets
+        .iter()
+        .filter(|a| {
+            let n = a.name.to_ascii_lowercase();
+            n.ends_with(".zip") && n.contains("larp")
+        })
+        .max_by_key(|a| a.size)
+        .cloned()
 }
 
 /// Busca no GitHub; se falhar, no espelho oficial do Codeberg.
@@ -339,6 +363,10 @@ mod tests {
         let r = sample();
         let (a, asset) = pick(&r, Channel::Nvidia, Kind::Update).unwrap();
         assert_eq!((a.tag_name.as_str(), asset.name.as_str()), ("v1.2.0", "larp-v1.2.0-windows-UPDATE.zip"));
+        let amd_fork = rel("v2026.12.05-amd-4.2", false, &["larp.exe", "larp-amd-fix-4.2.zip", "notas.txt"], "SHA-256 of the zip: `9c02a99a`");
+        assert_eq!(pick_larp_amd(&amd_fork).unwrap().name, "larp-amd-fix-4.2.zip");
+        assert!(amd_fork.mentions_hash("9C02A99A"));
+        assert!(pick_larp_amd(&rel("x", false, &["larp.exe"], "")).is_none());
         let (_, asset) = pick(&r, Channel::Amd, Kind::Full).unwrap();
         assert_eq!(asset.name, "larp-v1.2.0-windows-amd-FULL.zip");
         // so as antigas: canal AMD pega a pre-release, NVIDIA ignora pre-release

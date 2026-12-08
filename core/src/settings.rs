@@ -71,10 +71,72 @@ impl Channel {
     }
 }
 
+/// Qual "larp" o launcher instala e abre. Cada um fica na sua pasta.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum Flavor {
+    /// github.com/larpcity/larp (canais NVIDIA e AMD de teste).
+    #[default]
+    LarpCity,
+    /// github.com/iceboerg00/larp-amd: fork da comunidade focado em Radeon.
+    LarpAmd,
+}
+
+impl Flavor {
+    pub fn label(self) -> &'static str {
+        match self {
+            Flavor::LarpCity => "LarpCity",
+            Flavor::LarpAmd => "larp-amd",
+        }
+    }
+    /// Nome da pasta padrao de instalacao, ao lado do launcher.
+    pub fn folder(self) -> &'static str {
+        match self {
+            Flavor::LarpCity => "Larp",
+            Flavor::LarpAmd => "Larp-AMD",
+        }
+    }
+    pub fn page(self) -> &'static str {
+        match self {
+            Flavor::LarpCity => crate::RELEASES_PAGE,
+            Flavor::LarpAmd => "https://github.com/iceboerg00/larp-amd/releases",
+        }
+    }
+}
+
+/// Opcoes do larp-amd (as do options.ini que o bin\launch.ps1 dele traduz em variaveis).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AmdOptions {
+    /// 30, 40 ou 60 (o pacote do larp-amd usa 60; sem isso o jogo fica nos 30 dele).
+    pub frame_rate: u32,
+    /// Largura de onda dos shaders: None = a maior da placa; 32 ou 64.
+    pub wave_lanes: Option<u32>,
+    /// Correcao de travamento AMD: None = padrao (ligada nas RX 6000).
+    pub heap_first_lane: Option<bool>,
+    /// "3.1" ou "4.0"; None = a mais nova que a placa oferece.
+    pub fsr_fg_version: Option<String>,
+    /// Dados de travamento da placa (DRED): mais lento, so para mandar log.
+    pub gpu_debug: bool,
+    /// Mouse e teclado do Darner (camera 1:1).
+    pub darner_mouse: bool,
+}
+
+impl Default for AmdOptions {
+    fn default() -> Self {
+        Self { frame_rate: 60, wave_lanes: None, heap_first_lane: None, fsr_fg_version: None, gpu_debug: false, darner_mouse: false }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    /// Pasta do LarpCity.
     pub larp_root: Option<PathBuf>,
+    /// Pasta do larp-amd.
+    pub amd_root: Option<PathBuf>,
+    pub flavor: Flavor,
+    pub amd: AmdOptions,
     pub game_dir: Option<PathBuf>,
     pub console: Option<Console>,
     pub input: Input,
@@ -99,6 +161,9 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             larp_root: None,
+            amd_root: None,
+            flavor: Flavor::LarpCity,
+            amd: AmdOptions::default(),
             game_dir: None,
             console: None,
             input: Input::KeyboardMouse,
@@ -117,6 +182,21 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// Pasta salva da versao escolhida.
+    pub fn root(&self, f: Flavor) -> Option<&PathBuf> {
+        match f {
+            Flavor::LarpCity => self.larp_root.as_ref(),
+            Flavor::LarpAmd => self.amd_root.as_ref(),
+        }
+    }
+
+    pub fn set_root(&mut self, f: Flavor, p: Option<PathBuf>) {
+        match f {
+            Flavor::LarpCity => self.larp_root = p,
+            Flavor::LarpAmd => self.amd_root = p,
+        }
+    }
+
     pub fn path(dir: &Path) -> PathBuf {
         dir.join("config.json")
     }
@@ -183,6 +263,15 @@ mod tests {
         assert_eq!(read_game_dir_txt(&p).unwrap(), PathBuf::from("D:\\Jogos\\GTA VI"));
         write_game_dir_txt(&p, Path::new("E:\\Ação")).unwrap();
         assert_eq!(read_game_dir_txt(&p).unwrap(), PathBuf::from("E:\\Ação"));
+    }
+
+    #[test]
+    fn old_config_loads_with_defaults() {
+        let s: Settings = serde_json::from_str(r#"{"larp_root":"C:/Larp","console":"series-s"}"#).unwrap();
+        assert_eq!(s.flavor, Flavor::LarpCity);
+        assert_eq!(s.amd.frame_rate, 60);
+        assert_eq!(s.root(Flavor::LarpCity).map(|p| p.to_string_lossy().into_owned()), Some("C:/Larp".into()));
+        assert!(s.root(Flavor::LarpAmd).is_none());
     }
 
     #[test]

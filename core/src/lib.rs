@@ -28,6 +28,8 @@ pub const TITLE_ID: &str = "7952987A";
 pub const RELEASES_PAGE: &str = "https://github.com/larpcity/larp/releases";
 pub const RELEASES_API: &str = "https://api.github.com/repos/larpcity/larp/releases?per_page=20";
 /// Espelho oficial (docs/releases.md do LarpCity): mesmos arquivos, API compativel (Forgejo).
+/// larp-amd (fork da comunidade focado em Radeon): so a release marcada como "Latest".
+pub const LARP_AMD_LATEST_API: &str = "https://api.github.com/repos/iceboerg00/larp-amd/releases/latest";
 pub const MIRROR_API: &str = "https://codeberg.org/api/v1/repos/gamingwithhomie/larp/releases?limit=20";
 
 /// Caminhos de uma pasta `Larp\` (o runtime do LarpCity).

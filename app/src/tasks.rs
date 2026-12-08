@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use vilauncher_core::gpu::{Gpu, Vendor};
-use vilauncher_core::settings::{Channel, Settings};
+use vilauncher_core::settings::{Channel, Flavor, Settings};
 use vilauncher_core::backup::{self, Backup, Reason};
 use vilauncher_core::update::{self, Asset, Kind, Progress, Release, Source};
 use vilauncher_core::validate::{self, Check};
@@ -111,12 +111,30 @@ impl Updater {
     }
 
     /// Consulta as releases. Sem runtime instalado, procura o pacote FULL.
-    pub fn check(&self, ctx: &egui::Context, channel: Channel, rt: Option<Runtime>) {
+    pub fn check(&self, ctx: &egui::Context, channel: Channel, flavor: Flavor, rt: Option<Runtime>) {
         let state = self.state.clone();
         let source = self.source.clone();
         *state.lock().unwrap() = Upd::Checking;
         spawn(ctx, move || {
             let installed = rt.as_ref().map(|r| r.larp_exe()).filter(|p| p.is_file());
+            if flavor == Flavor::LarpAmd {
+                // larp-amd: so a release "Latest" do autor, sempre o pacote completo
+                let new = match update::fetch_larp_amd() {
+                    Err(e) => Upd::Error(e),
+                    Ok((rel, asset)) => {
+                        *source.lock().unwrap() = Some(Source::GitHub);
+                        match installed {
+                            None => Upd::NotInstalled(rel, asset),
+                            Some(exe) => {
+                                let hash = update::sha256_file(&exe).unwrap_or_default();
+                                if rel.mentions_hash(&hash) { Upd::UpToDate(rel) } else { Upd::Available(rel, asset) }
+                            }
+                        }
+                    }
+                };
+                *state.lock().unwrap() = new;
+                return;
+            }
             let kind = if installed.is_some() { Kind::Update } else { Kind::Full };
             let new = match update::fetch_releases() {
                 Err(e) => Upd::Error(e),

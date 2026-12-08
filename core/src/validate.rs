@@ -343,7 +343,7 @@ pub fn gpu_checks(gpus: &[Gpu], settings: &Settings, nv_heap: Option<Option<u32>
 /// Combinacao de graficos que a placa nao consegue rodar (settings.ini do jogo).
 pub fn graphics_checks(rt: Option<&Runtime>, gpus: &[Gpu], settings: &Settings) -> Vec<Check> {
     let Some(rt) = rt else { return Vec::new() };
-    let sup = crate::graphics::Support::new(gpus.first(), Some(rt), settings.mfg_unlocker);
+    let sup = crate::graphics::Support::for_flavor(gpus.first(), Some(rt), settings.mfg_unlocker, settings.flavor);
     let problems = crate::graphics::load(rt).problems(&sup);
     if problems.is_empty() {
         return Vec::new();
