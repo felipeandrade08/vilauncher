@@ -76,10 +76,11 @@ fn asset_matches(name: &str, channel: Channel, kind: Kind) -> bool {
 }
 
 /// Escolhe a release mais nova do canal que tenha o zip pedido.
-/// NVIDIA: so releases estaveis. AMD: aceita pre-releases (o canal AMD sai como teste).
-pub fn pick(releases: &[Release], channel: Channel, kind: Kind) -> Option<(Release, Asset)> {
+/// NVIDIA: so releases estaveis, a nao ser que `test_builds` peca as de teste
+/// (release candidates). AMD: aceita pre-releases (o canal AMD sai como teste).
+pub fn pick(releases: &[Release], channel: Channel, kind: Kind, test_builds: bool) -> Option<(Release, Asset)> {
     for r in releases {
-        if r.draft || (channel == Channel::Nvidia && r.prerelease) {
+        if r.draft || (channel == Channel::Nvidia && r.prerelease && !test_builds) {
             continue;
         }
         if let Some(a) = r.assets.iter().find(|a| asset_matches(&a.name, channel, kind)) {
@@ -367,18 +368,29 @@ mod tests {
     #[test]
     fn picks_by_channel_and_kind() {
         let r = sample();
-        let (a, asset) = pick(&r, Channel::Nvidia, Kind::Update).unwrap();
+        let (a, asset) = pick(&r, Channel::Nvidia, Kind::Update, false).unwrap();
         assert_eq!((a.tag_name.as_str(), asset.name.as_str()), ("v1.2.0", "larp-v1.2.0-windows-UPDATE.zip"));
         let amd_fork = rel("v2026.12.05-amd-4.2", false, &["larp.exe", "larp-amd-fix-4.2.zip", "notas.txt"], "SHA-256 of the zip: `9c02a99a`");
         assert_eq!(pick_larp_amd(&amd_fork).unwrap().name, "larp-amd-fix-4.2.zip");
         assert!(amd_fork.mentions_hash("9C02A99A"));
         assert!(pick_larp_amd(&rel("x", false, &["larp.exe"], "")).is_none());
-        let (_, asset) = pick(&r, Channel::Amd, Kind::Full).unwrap();
+        let (_, asset) = pick(&r, Channel::Amd, Kind::Full, false).unwrap();
         assert_eq!(asset.name, "larp-v1.2.0-windows-amd-FULL.zip");
         // so as antigas: canal AMD pega a pre-release, NVIDIA ignora pre-release
         let old = &r[1..];
-        assert_eq!(pick(old, Channel::Amd, Kind::Update).unwrap().0.tag_name, "v1.1.12-amd.2");
-        assert_eq!(pick(old, Channel::Nvidia, Kind::Update).unwrap().1.name, "larp-v1.1.12-windows-nvidia-UPDATE.zip");
+        assert_eq!(pick(old, Channel::Amd, Kind::Update, false).unwrap().0.tag_name, "v1.1.12-amd.2");
+        assert_eq!(pick(old, Channel::Nvidia, Kind::Update, false).unwrap().1.name, "larp-v1.1.12-windows-nvidia-UPDATE.zip");
+    }
+
+    #[test]
+    fn test_builds_opt_in() {
+        let r = vec![
+            rel("v1.2.6-rc.2", true, &["larp-v1.2.6-rc.2-windows-FULL.zip", "larp-v1.2.6-rc.2-windows-UPDATE.zip"], ""),
+            rel("v1.2.4", false, &["larp-v1.2.4-windows-FULL.zip", "larp-v1.2.4-windows-UPDATE.zip"], ""),
+        ];
+        assert_eq!(pick(&r, Channel::Nvidia, Kind::Update, false).unwrap().0.tag_name, "v1.2.4");
+        let (rc, a) = pick(&r, Channel::Nvidia, Kind::Update, true).unwrap();
+        assert_eq!((rc.tag_name.as_str(), a.name.as_str()), ("v1.2.6-rc.2", "larp-v1.2.6-rc.2-windows-UPDATE.zip"));
     }
 
     #[test]
@@ -444,7 +456,7 @@ mod tests {
         let json = r#"[{"id":1,"tag_name":"v1.2.0","name":"LARP v1.2.0","body":"x","html_url":"https://codeberg.org/r/releases/tag/v1.2.0","prerelease":false,"draft":false,
             "assets":[{"id":9,"name":"larp-v1.2.0-windows-UPDATE.zip","size":16000000,"download_count":3,"uuid":"abc","browser_download_url":"https://codeberg.org/attachments/abc","type":"attachment"}]}]"#;
         let v: Vec<Release> = serde_json::from_str(json).unwrap();
-        let (r, a) = pick(&v, Channel::Nvidia, Kind::Update).unwrap();
+        let (r, a) = pick(&v, Channel::Nvidia, Kind::Update, false).unwrap();
         assert_eq!((r.tag_name.as_str(), a.size), ("v1.2.0", 16_000_000));
         assert!(a.digest.is_none());
     }

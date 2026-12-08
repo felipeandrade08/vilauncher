@@ -158,7 +158,7 @@ impl App {
         }
         app.recheck(&cc.egui_ctx);
         if app.s.auto_update || app.rt.is_none() {
-            app.upd.check(&cc.egui_ctx, app.channel(), app.s.flavor, app.rt.clone());
+            app.upd.check(&cc.egui_ctx, app.channel(), app.s.test_builds, app.s.flavor, app.rt.clone());
             app.upd_handled = false;
         }
         app
@@ -231,7 +231,7 @@ impl App {
         self.refresh_backups();
         self.refresh_gfx();
         self.recheck(ctx);
-        self.upd.check(ctx, self.channel(), f, self.rt.clone());
+        self.upd.check(ctx, self.channel(), self.s.test_builds, f, self.rt.clone());
         self.upd_handled = false;
     }
 
@@ -306,7 +306,7 @@ impl App {
             Fix::InstallRuntime => {
                 self.tab = Tab::Update;
                 if !self.upd.busy() {
-                    self.upd.check(ctx, self.channel(), self.s.flavor, self.rt.clone());
+                    self.upd.check(ctx, self.channel(), self.s.test_builds, self.s.flavor, self.rt.clone());
                     self.upd_handled = false;
                 }
             }
@@ -441,7 +441,7 @@ impl App {
                     self.toast(format!("Busca concluída: {jogos} e {} LarpCity encontrados.", runtimes.len()), OK);
                 }
                 if self.rt.is_some() && !self.upd.busy() && matches!(self.upd.get(), Upd::NotInstalled(..)) {
-                    self.upd.check(ctx, self.channel(), self.s.flavor, self.rt.clone());
+                    self.upd.check(ctx, self.channel(), self.s.test_builds, self.s.flavor, self.rt.clone());
                 }
             }
         }
@@ -853,8 +853,24 @@ impl App {
                 if segmented(ui, &mut ch, &[(Channel::Nvidia, Channel::Nvidia.label(), None), (Channel::Amd, Channel::Amd.label(), Some("Versão com correções para placas Radeon"))]) && !self.upd.busy() {
                     self.s.channel = Some(ch);
                     self.save();
-                    self.upd.check(&ctx, ch, self.s.flavor, self.rt.clone());
+                    self.upd.check(&ctx, ch, self.s.test_builds, self.s.flavor, self.rt.clone());
                     self.upd_handled = false;
+                }
+                if ch == Channel::Nvidia {
+                    ui.add_space(6.0);
+                    let mut t = self.s.test_builds;
+                    if toggle(ui, &mut t, "Receber versões de teste").changed() && !self.upd.busy() {
+                        self.s.test_builds = t;
+                        self.save();
+                        self.upd.check(&ctx, ch, t, self.s.flavor, self.rt.clone());
+                        self.upd_handled = false;
+                    }
+                    let txt = if t {
+                        "Ligado: o launcher instala as versões de teste (release candidate) assim que saem. Podem ter bugs; desligue para voltar a receber só as estáveis."
+                    } else {
+                        "As versões novas costumam sair primeiro como teste (release candidate). Ligue para recebê-las antes da versão estável."
+                    };
+                    ui.label(RichText::new(txt).size(12.5).color(MUTED));
                 }
             });
         }
@@ -865,7 +881,7 @@ impl App {
             Upd::Idle => {
                 ui.label("Clique para procurar a versão mais recente.");
                 if accent_button(ui, "Verificar atualizações").clicked() {
-                    self.upd.check(&ctx, self.channel(), self.s.flavor, self.rt.clone());
+                    self.upd.check(&ctx, self.channel(), self.s.test_builds, self.s.flavor, self.rt.clone());
                 }
             }
             Upd::Checking => {
@@ -881,7 +897,7 @@ impl App {
                 });
                 ui.horizontal(|ui| {
                     if button(ui, "Verificar de novo").clicked() {
-                        self.upd.check(&ctx, self.channel(), self.s.flavor, self.rt.clone());
+                        self.upd.check(&ctx, self.channel(), self.s.test_builds, self.s.flavor, self.rt.clone());
                     }
                     if button(ui, "Ver notas da versão").clicked() {
                         winutil::open_url(&rel.html_url);
@@ -892,6 +908,9 @@ impl App {
                 ui.label(RichText::new(format!("Nova versão disponível: {}", rel.tag_name)).font(bold(17.0)).color(GOLD));
                 ui.horizontal(|ui| {
                     chip(ui, &human_bytes(asset.size), LAVENDER);
+                    if rel.prerelease {
+                        chip(ui, "Versão de teste", WARN);
+                    }
                     if let Some(c) = rel.cache_label() {
                         let (txt, col) = match c {
                             "NONE" => ("Sem recompilar shaders", OK),
@@ -971,7 +990,7 @@ impl App {
                 ui.label(RichText::new(e).size(13.0).color(MUTED));
                 ui.horizontal(|ui| {
                     if accent_button(ui, "Tentar de novo").clicked() {
-                        self.upd.check(&ctx, self.channel(), self.s.flavor, self.rt.clone());
+                        self.upd.check(&ctx, self.channel(), self.s.test_builds, self.s.flavor, self.rt.clone());
                         self.upd_handled = false;
                     }
                     if button(ui, "Abrir página de releases").clicked() {

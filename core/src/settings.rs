@@ -155,6 +155,8 @@ pub struct Settings {
     pub shortcut_dismissed: bool,
     /// Liga o MFG Unlocker do LarpCity (`LARP_MFG_UNLOCKER=1`).
     pub mfg_unlocker: bool,
+    /// Canal NVIDIA: tambem oferece as versoes de teste (release candidates).
+    pub test_builds: bool,
 }
 
 impl Default for Settings {
@@ -177,6 +179,7 @@ impl Default for Settings {
             auto_backup: true,
             shortcut_dismissed: false,
             mfg_unlocker: false,
+            test_builds: false,
         }
     }
 }

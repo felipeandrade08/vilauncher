@@ -111,7 +111,7 @@ impl Updater {
     }
 
     /// Consulta as releases. Sem runtime instalado, procura o pacote FULL.
-    pub fn check(&self, ctx: &egui::Context, channel: Channel, flavor: Flavor, rt: Option<Runtime>) {
+    pub fn check(&self, ctx: &egui::Context, channel: Channel, test_builds: bool, flavor: Flavor, rt: Option<Runtime>) {
         let state = self.state.clone();
         let source = self.source.clone();
         *state.lock().unwrap() = Upd::Checking;
@@ -140,7 +140,7 @@ impl Updater {
                 Err(e) => Upd::Error(e),
                 Ok((list, src)) => {
                     *source.lock().unwrap() = Some(src);
-                    match update::pick(&list, channel, kind) {
+                    match update::pick(&list, channel, kind, test_builds) {
                         None => Upd::Error(format!("Nenhuma release do canal {} encontrada.", channel.label())),
                         Some((rel, asset)) => match installed {
                             None => Upd::NotInstalled(rel, asset),
