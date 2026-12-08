@@ -41,6 +41,7 @@ enum Modal {
     ConfirmPlay(Vec<Check>),
     ConfirmClearCache,
     ConfirmRestore(Backup),
+    ConfirmRemoveSm86,
     NothingFound,
 }
 
@@ -414,6 +415,7 @@ impl App {
         if let Some(r) = job {
             self.job_label = None;
             self.refresh_backups();
+            self.refresh_gfx();
             self.shortcuts_ok = winutil::shortcuts_exist();
             match r {
                 Ok(m) => self.toast(m, OK),
@@ -1024,7 +1026,14 @@ impl App {
                         ui.add(egui::Label::new(RichText::new(p).size(13.0).color(WARN)).wrap());
                     });
                 }
-                if sup.unlocker_useful() {
+                if sup.rtx_gen.is_some_and(|g| g < 40) {
+                    ui.add_space(4.0);
+                    self.sm86_section(ui, &sup);
+                }
+                // Nas RTX 20/30 o caminho principal e o DLSSG for SM86; o MFG Unlocker
+                // (com Streamline) so aparece para quem ja tem os arquivos dele.
+                let show_unlocker = sup.rtx_gen.is_some_and(|g| g >= 40) || (sup.unlocker_useful() && (sup.unlocker_dll.is_some() || self.s.mfg_unlocker));
+                if show_unlocker {
                     ui.add_space(4.0);
                     if toggle(ui, &mut self.s.mfg_unlocker, "MFG Unlocker").changed() {
                         unlocker_changed = true;
@@ -1063,6 +1072,83 @@ impl App {
         }
         if changed {
             self.save_gfx(&ctx);
+        }
+    }
+
+    /// DLSSG for SM86: geracao de quadros DLSS nas RTX 20/30 (mod da comunidade).
+    fn sm86_section(&mut self, ui: &mut Ui, sup: &Support) {
+        let ctx = ui.ctx().clone();
+        let Some(rt) = self.rt.clone() else { return };
+        let busy = self.job_label.is_some();
+        ui.label(RichText::new("DLSSG for SM86  ·  geração DLSS nas RTX 20/30").font(bold(14.0)));
+        match &sup.sm86 {
+            Some(m) => {
+                let mut on = m.enabled;
+                ui.horizontal(|ui| {
+                    if toggle(ui, &mut on, "Ativado").changed() {
+                        match vilauncher_core::sm86::set_enabled(&rt, on) {
+                            Ok(()) => self.toast(if on { "DLSSG for SM86 ativado." } else { "DLSSG for SM86 desativado." }, OK),
+                            Err(e) => self.info("Não deu certo", e, ERR),
+                        }
+                        self.refresh_gfx();
+                        self.recheck(&ctx);
+                    }
+                    ui.add_space(8.0);
+                    ui.label(RichText::new("Até").size(13.0).color(MUTED));
+                    let mut max = m.max_multiplier;
+                    if segmented(ui, &mut max, &[(4, "4x", Some("Padrão do mod")), (6, "6x", Some("Mais quadros gerados, mais artefatos"))]) {
+                        if let Err(e) = vilauncher_core::sm86::set_max_multiplier(&rt, max) {
+                            self.info("Não deu certo", e, ERR);
+                        }
+                        self.refresh_gfx();
+                    }
+                });
+                let txt = if m.engine.eq_ignore_ascii_case("xess") {
+                    "Instalado com o motor XeSS (gera só 2x). Para DLSS, troque Engine=DLSS no dlssg_sm86.ini."
+                } else {
+                    "Instalado em Larp\\bin. Escolha DLSS no gerador de quadros. É um mod da comunidade, não oficial: se o jogo fechar ao abrir, desative aqui."
+                };
+                ui.label(RichText::new(txt).size(12.5).color(MUTED));
+                ui.horizontal(|ui| {
+                    if ui.add_enabled_ui(!busy, |ui| button(ui, "Remover")).inner.clicked() {
+                        self.modal = Some(Modal::ConfirmRemoveSm86);
+                    }
+                    if ui.link("Página do mod").clicked() {
+                        winutil::open_url(vilauncher_core::sm86::PAGE);
+                    }
+                });
+            }
+            None => {
+                ui.label(
+                    RichText::new("Mod da comunidade que faz a geração de quadros DLSS (até 4x, ou 6x) rodar nesta placa. Baixe a release do mod (ou use a pasta native do NeuralScreen) e instale por aqui: o launcher copia só os arquivos do mod para Larp\\bin.")
+                        .size(12.5)
+                        .color(MUTED),
+                );
+                ui.horizontal_wrapped(|ui| {
+                    let enabled = !busy && self.game.is_none();
+                    if ui.add_enabled_ui(enabled, |ui| accent_button(ui, "Instalar do .zip…")).inner.clicked() {
+                        if let Some(p) = rfd::FileDialog::new().set_title("Zip do DLSSG for SM86").add_filter("Zip", &["zip"]).pick_file() {
+                            self.job_label = Some("Instalando o DLSSG for SM86…");
+                            tasks::install_sm86(&ctx, rt.clone(), p, self.job.clone());
+                        }
+                    }
+                    if ui.add_enabled_ui(enabled, |ui| button(ui, "Instalar de uma pasta…")).inner.clicked() {
+                        if let Some(p) = Self::pick_folder("Pasta do DLSSG for SM86 (ou a pasta native do NeuralScreen)") {
+                            self.job_label = Some("Instalando o DLSSG for SM86…");
+                            tasks::install_sm86(&ctx, rt.clone(), p, self.job.clone());
+                        }
+                    }
+                    if ui.link("Baixar o mod").clicked() {
+                        winutil::open_url(vilauncher_core::sm86::PAGE);
+                    }
+                });
+            }
+        }
+        if let Some(l) = self.job_label {
+            ui.horizontal(|ui| {
+                ui.add(egui::Spinner::new().color(GOLD));
+                ui.label(RichText::new(l).size(13.0));
+            });
         }
     }
 
@@ -1354,6 +1440,28 @@ impl App {
                                     if let Some(rt) = a.rt.clone() {
                                         a.job_label = Some("Restaurando saves…");
                                         tasks::restore(c, rt, b, a.job.clone());
+                                    }
+                                }));
+                            }
+                            if button(ui, "Cancelar").clicked() {
+                                keep = false;
+                            }
+                        });
+                    }
+                    Modal::ConfirmRemoveSm86 => {
+                        ui.label(RichText::new("Remover o DLSSG for SM86?").font(bold(20.0)));
+                        ui.label("Apaga o version.dll, o dlssg_sm86.ini e a pasta dlssg_sm86 de Larp\\bin. A geração de quadros DLSS para de funcionar nesta placa; FSR e MVFG continuam.");
+                        ui.horizontal(|ui| {
+                            if accent_button(ui, "Remover").clicked() {
+                                keep = false;
+                                action = Some(Box::new(|a, c| {
+                                    if let Some(rt) = a.rt.clone() {
+                                        match vilauncher_core::sm86::uninstall(&rt) {
+                                            Ok(()) => a.toast("DLSSG for SM86 removido.", OK),
+                                            Err(e) => a.info("Não foi possível remover", e, ERR),
+                                        }
+                                        a.refresh_gfx();
+                                        a.recheck(c);
                                     }
                                 }));
                             }

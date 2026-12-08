@@ -301,6 +301,14 @@ pub fn restore(ctx: &egui::Context, rt: Runtime, b: Backup, result: Shared<Optio
     });
 }
 
+/// Instala o DLSSG for SM86 a partir do zip/pasta que o jogador baixou (pode ter centenas de MB).
+pub fn install_sm86(ctx: &egui::Context, rt: Runtime, source: PathBuf, result: Shared<Option<Result<String, String>>>) {
+    spawn(ctx, move || {
+        let r = vilauncher_core::sm86::install(&rt, &source).map(|n| format!("DLSSG for SM86 instalado ({n} arquivos). Escolha a geração DLSS em Gráficos."));
+        *result.lock().unwrap() = Some(r);
+    });
+}
+
 pub fn make_shortcuts(ctx: &egui::Context, result: Shared<Option<Result<String, String>>>) {
     spawn(ctx, move || {
         let r = winutil::create_shortcuts().map(|_| "Atalhos criados na Área de Trabalho e no Menu Iniciar.".to_string());

@@ -10,6 +10,7 @@ pub mod hw;
 pub mod launch;
 pub mod scan;
 pub mod settings;
+pub mod sm86;
 pub mod update;
 pub mod validate;
 pub mod winutil;

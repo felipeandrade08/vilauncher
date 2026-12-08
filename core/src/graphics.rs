@@ -170,8 +170,11 @@ impl Picture {
             let max = sup.max_multiplier(generator);
             if max == 0 {
                 out.push(match generator {
+                    "dlss" if sup.sm86.as_ref().is_some_and(|m| !m.enabled) => {
+                        "O DLSSG for SM86 está instalado mas desativado: ative-o em Gráficos para a geração DLSS funcionar nesta placa.".into()
+                    }
                     "dlss" if sup.rtx_gen.is_some_and(|g| g < 40) => {
-                        "A geração de quadros DLSS nas RTX 20/30 só funciona com o MFG Unlocker (e os arquivos do Streamline). Use FSR ou MVFG, ou ative o MFG Unlocker.".into()
+                        "A geração de quadros DLSS nas RTX 20/30 precisa do mod DLSSG for SM86 (ou do MFG Unlocker com o Streamline). Instale em Gráficos, ou use FSR ou MVFG.".into()
                     }
                     "dlss" => "A geração de quadros DLSS precisa de uma placa NVIDIA RTX 40 ou 50. Use FSR ou MVFG.".into(),
                     "fsr" => "A pasta bin\\fsr do LarpCity não foi encontrada.".into(),
@@ -181,11 +184,18 @@ impl Picture {
             } else if m > max {
                 out.push(match generator {
                     "fsr" | "ditto" => format!("{} gera só 1 quadro extra: o máximo é 2x.", up_label(generator)),
+                    "dlss" if sup.rtx_gen.is_some_and(|g| g < 40) && sup.sm86.is_some() => {
+                        format!("O DLSSG for SM86 está limitado a {max}x. Dá para liberar até 6x em Gráficos.")
+                    }
                     _ if sup.rtx_gen == Some(40) && !sup.mfg_unlocker => "Na RTX 40 a geração DLSS vai até 2x. Para 3x ou mais, ative o MFG Unlocker ou use MVFG.".into(),
                     _ if sup.rtx_gen == Some(50) && !sup.mfg_unlocker => "Na RTX 50 a geração DLSS vai até 4x. Para 5x ou 6x, ative o MFG Unlocker ou use MVFG.".into(),
                     _ => format!("Nessa placa a geração {} vai até {max}x.", up_label(generator)),
                 });
             }
+        }
+        // dois proxies ao mesmo tempo (o mod pede um so)
+        if sup.sm86.is_some() && sup.mfg_unlocker && sup.unlocker_dll.as_ref().is_some_and(|p| p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("winmm.dll"))) {
+            out.push("O DLSSG for SM86 e o MFG Unlocker externo (winmm.dll) são dois proxies: use um só. Desligue o MFG Unlocker.".into());
         }
         out
     }
@@ -244,6 +254,8 @@ pub struct Support {
     pub unlocker_dll: Option<PathBuf>,
     /// Pasta com os arquivos do NVIDIA Streamline (sl.interposer.dll...).
     pub streamline: Option<PathBuf>,
+    /// Mod DLSSG for SM86 instalado em Larp\bin (geracao DLSS nas RTX 20/30).
+    pub sm86: Option<crate::sm86::Installed>,
 }
 
 /// Arquivos do Streamline que o LarpCity pede para o MFG Unlocker externo.
@@ -264,6 +276,7 @@ impl Support {
             s.streamline = [bin.join("streamline"), bin.join("dlss")]
                 .into_iter()
                 .find(|d| STREAMLINE_FILES.iter().all(|f| d.join(f).is_file()));
+            s.sm86 = crate::sm86::detect(rt);
         }
         let Some(g) = gpu else { return s };
         s.vendor = Some(g.vendor);
@@ -278,7 +291,9 @@ impl Support {
                 Some(40) => {
                     if mfg_unlocker { 6 } else { 2 }
                 }
-                // RTX 20/30: so com o unlocker externo + Streamline, e em geral fica em 2x
+                // RTX 20/30: com o mod DLSSG for SM86 (ate 4x, ou 6x pelo .ini)...
+                Some(_) if s.sm86.as_ref().is_some_and(|m| m.enabled) => s.sm86.as_ref().map_or(2, |m| m.max_multiplier),
+                // ...ou com o unlocker externo + Streamline, que em geral fica em 2x
                 Some(_) if mfg_unlocker && s.unlocker_dll.is_some() && s.streamline.is_some() => 2,
                 _ => 0,
             };
@@ -520,6 +535,23 @@ mod tests {
         assert!(s.unlocker_missing().is_empty());
         assert!(!sup("AMD Radeon RX 7800 XT", false).dlss_sr);
         assert!(!sup("AMD Radeon RX 7800 XT", false).reflex);
+    }
+
+    #[test]
+    fn sm86_mod_unlocks_rtx30() {
+        let mut s = sup("NVIDIA GeForce RTX 3070", false);
+        s.sm86 = Some(crate::sm86::Installed { enabled: true, max_multiplier: 4, engine: "DLSS".into() });
+        // recalcula como o Support::new faria
+        s.dlss_fg_max = 4;
+        let p = recommend(&hw("NVIDIA GeForce RTX 3070", 8), &s);
+        assert_eq!(p.get(&GENERATOR), Some("dlss"));
+        let mut q = p.clone();
+        q.set(&FRAME_GENERATION, Some("6x"));
+        assert!(q.problems(&s)[0].contains("limitado a 4x"), "{:?}", q.problems(&s));
+        // desativado: avisa
+        s.sm86.as_mut().unwrap().enabled = false;
+        s.dlss_fg_max = 0;
+        assert!(p.problems(&s)[0].contains("desativado"));
     }
 
     #[test]
