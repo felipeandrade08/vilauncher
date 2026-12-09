@@ -1,8 +1,8 @@
 1 ICON "icon.ico"
 1 24 "app.manifest"
 1 VERSIONINFO
-FILEVERSION 1,1,7,0
-PRODUCTVERSION 1,1,7,0
+FILEVERSION 1,1,8,0
+PRODUCTVERSION 1,1,8,0
 BEGIN
   BLOCK "StringFileInfo"
   BEGIN
@@ -10,9 +10,9 @@ BEGIN
     BEGIN
       VALUE "CompanyName", "VILAUNCHER"
       VALUE "FileDescription", "VILAUNCHER - launcher para o LarpCity"
-      VALUE "FileVersion", "1.1.7"
+      VALUE "FileVersion", "1.1.8"
       VALUE "ProductName", "VILAUNCHER"
-      VALUE "ProductVersion", "1.1.7"
+      VALUE "ProductVersion", "1.1.8"
       VALUE "OriginalFilename", "VILAUNCHER.exe"
     END
   END

@@ -10,6 +10,7 @@ use vilauncher_core::backup::{self, Backup};
 use vilauncher_core::diagnose::{self, Diagnosis};
 use vilauncher_core::gpu::{Gpu, Vendor};
 use vilauncher_core::graphics::{self, Picture, Support};
+use vilauncher_core::shadercache;
 use vilauncher_core::hw::{Hardware, Tier};
 use vilauncher_core::launch;
 use vilauncher_core::perf::{History, Session};
@@ -43,6 +44,8 @@ enum Modal {
     ConfirmClearCache,
     ConfirmRestore(Backup),
     ConfirmRemoveSm86,
+    /// O driver da placa mudou desde a ultima compilacao dos shaders.
+    DriverChanged { previous: String, current: String },
     NothingFound,
 }
 
@@ -371,6 +374,22 @@ impl App {
             self.info("Falta a pasta do jogo", "Clique em 'Procurar no PC' para o launcher achar o jogo sozinho.", ERR);
             return;
         }
+        if let Some(rt) = &self.rt {
+            let gpu = self.hw.main_gpu();
+            let dirs = shadercache::list(&rt.cache());
+            if let shadercache::State::DriverChanged { previous, current } = shadercache::state(&dirs, gpu.and_then(|g| g.driver_raw.as_deref())) {
+                let nvidia = gpu.is_some_and(|g| g.vendor == Vendor::Nvidia);
+                self.modal = Some(Modal::DriverChanged {
+                    previous: shadercache::driver_label(previous, nvidia),
+                    current: shadercache::driver_label(current, nvidia),
+                });
+                return;
+            }
+        }
+        self.play_after_driver_check(ctx);
+    }
+
+    fn play_after_driver_check(&mut self, ctx: &egui::Context) {
         let errors: Vec<Check> = self.current_checks().into_iter().filter(|c| c.level == Level::Error).collect();
         if errors.is_empty() {
             self.launch(ctx);
@@ -1708,6 +1727,23 @@ impl App {
                             if button(ui, "Jogar mesmo assim").clicked() {
                                 keep = false;
                                 action = Some(Box::new(|a, c| a.launch(c)));
+                            }
+                        });
+                    }
+                    Modal::DriverChanged { previous, current } => {
+                        ui.label(RichText::new("O driver da placa de vídeo mudou").font(bold(20.0)).color(WARN));
+                        ui.label(format!(
+                            "Os shaders do jogo foram compilados com o driver {previous}, e agora o driver é o {current}. O que foi compilado só vale para o driver em que foi feito, então o jogo vai compilar tudo de novo nesta abertura."
+                        ));
+                        ui.label(RichText::new("Pode levar de 10 a 30 minutos (mais em processadores antigos). Não feche durante a compilação: nas próximas aberturas fica rápido de novo.").size(13.0).color(MUTED));
+                        ui.label(RichText::new("Se você não atualizou o driver, algum programa trocou por você. Driver Booster e o Windows Update costumam fazer isso: desligue a troca automática de drivers neles para não compilar de novo toda hora.").size(13.0).color(MUTED));
+                        ui.horizontal(|ui| {
+                            if accent_button(ui, "Jogar e compilar").clicked() {
+                                keep = false;
+                                action = Some(Box::new(|a, c| a.play_after_driver_check(c)));
+                            }
+                            if button(ui, "Agora não").clicked() {
+                                keep = false;
                             }
                         });
                     }

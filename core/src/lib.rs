@@ -11,6 +11,7 @@ pub mod launch;
 pub mod perf;
 pub mod scan;
 pub mod settings;
+pub mod shadercache;
 pub mod sm86;
 pub mod sysmon;
 pub mod update;

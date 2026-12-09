@@ -20,13 +20,16 @@ pub struct Gpu {
     pub driver: Option<String>,
     /// Data do driver (como o Windows guarda, ex.: 12-5-2024).
     pub driver_date: Option<String>,
+    /// Versao do pacote do driver como o Windows guarda (ex.: 32.0.16.2147):
+    /// e a que o LarpCity usa para separar o cache de shaders.
+    pub driver_raw: Option<String>,
 }
 
 impl Gpu {
     pub fn new(name: impl Into<String>, vram_bytes: u64) -> Self {
         let name = name.into();
         let vendor = vendor_of(&name);
-        Self { integrated: is_integrated(&name, vendor), vendor, name, vram_bytes, driver: None, driver_date: None }
+        Self { integrated: is_integrated(&name, vendor), vendor, name, vram_bytes, driver: None, driver_date: None, driver_raw: None }
     }
 
     pub fn vram_gb(&self) -> u32 {
@@ -145,6 +148,7 @@ fn list_impl() -> Vec<Gpu> {
         if !name.is_empty() {
             let mut g = Gpu::new(name, vram);
             let raw: Option<String> = k.get_value("DriverVersion").ok();
+            g.driver_raw = raw.clone();
             g.driver = match g.vendor {
                 Vendor::Nvidia => raw.as_deref().and_then(nvidia_driver_version).or(raw),
                 Vendor::Amd => k.get_value::<String, _>("RadeonSoftwareVersion").ok().or(raw),
@@ -158,15 +162,25 @@ fn list_impl() -> Vec<Gpu> {
 }
 
 /// Fora do Windows nao ha placa para ler. Para testar a interface:
-/// `VILAUNCHER_FAKE_GPU="NVIDIA GeForce RTX 3070|8;Intel(R) UHD Graphics|0"`.
+/// `VILAUNCHER_FAKE_GPU="NVIDIA GeForce RTX 3070|8|32.0.16.2147;Intel(R) UHD Graphics|0"`
+/// (o terceiro campo, opcional, e a versao do driver como o Windows guarda).
 #[cfg(not(windows))]
 fn list_impl() -> Vec<Gpu> {
     std::env::var("VILAUNCHER_FAKE_GPU")
         .unwrap_or_default()
         .split(';')
         .filter_map(|g| {
-            let (name, gb) = g.split_once('|')?;
-            Some(Gpu::new(name.trim(), gb.trim().parse::<u64>().ok()? << 30))
+            let mut f = g.split('|');
+            let (name, gb) = (f.next()?, f.next()?);
+            let mut gpu = Gpu::new(name.trim(), gb.trim().parse::<u64>().ok()? << 30);
+            if let Some(raw) = f.next().map(str::trim).filter(|r| !r.is_empty()) {
+                gpu.driver_raw = Some(raw.to_string());
+                gpu.driver = match gpu.vendor {
+                    Vendor::Nvidia => nvidia_driver_version(raw).or(Some(raw.to_string())),
+                    _ => Some(raw.to_string()),
+                };
+            }
+            Some(gpu)
         })
         .collect()
 }
