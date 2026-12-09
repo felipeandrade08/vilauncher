@@ -1,7 +1,7 @@
 //! Trabalhos em segundo plano (threads) para a janela nunca travar:
 //! verificacao, atualizacao/instalacao, correcoes e o jogo rodando.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -51,6 +51,25 @@ pub fn larp_output(rt: &Runtime, args: &[&str], timeout: Duration) -> Option<Str
     Some(s)
 }
 
+/// As primeiras linhas de um arquivo (o comeco do log do jogo).
+fn head_lines(path: &Path, max: u64) -> Option<Vec<String>> {
+    use std::io::Read;
+    let mut buf = Vec::new();
+    std::fs::File::open(path).ok()?.take(max).read_to_end(&mut buf).ok()?;
+    Some(String::from_utf8_lossy(&buf).lines().map(|l| vilauncher_core::strip_ansi(l)).collect())
+}
+
+/// Marca de quando a correcao do shader heap rodou sem erro (e com quanto).
+fn heap_marker_path(rt: &Runtime) -> PathBuf {
+    rt.logs().join("vilauncher-shader-heap.txt")
+}
+
+fn heap_marker(rt: &Runtime) -> Option<(u32, std::time::SystemTime)> {
+    let p = heap_marker_path(rt);
+    let mb = std::fs::read_to_string(&p).ok()?.trim().parse().ok()?;
+    Some((mb, std::fs::metadata(&p).and_then(|m| m.modified()).ok()?))
+}
+
 pub fn start_checks(ctx: &egui::Context, out: Shared<Option<Vec<Check>>>, busy: Shared<bool>, rt: Option<Runtime>, game: Option<PathBuf>, settings: Settings, gpus: Vec<Gpu>) {
     *busy.lock().unwrap() = true;
     spawn(ctx, move || {
@@ -59,11 +78,25 @@ pub fn start_checks(ctx: &egui::Context, out: Shared<Option<Vec<Check>>>, busy: 
         checks.extend(validate::saves_checks(rt.as_ref()));
         let valid_rt = rt.as_ref().filter(|r| r.larp_exe().is_file());
         let nv = match (gpus.first().map(|g| g.vendor), valid_rt) {
-            (Some(Vendor::Nvidia), Some(r)) => larp_output(r, &["nv-profile"], Duration::from_secs(10)).and_then(|o| validate::parse_nv_profile(&o)),
-            _ => None,
+            (Some(Vendor::Nvidia), Some(r)) => {
+                let status = larp_output(r, &["nv-profile"], Duration::from_secs(10)).and_then(|o| validate::parse_nv_profile(&o));
+                // o jogo registra no comeco do log o shader heap que recebeu do driver: e o que vale
+                let log = r.logs().join("vilauncher-ultimo.log");
+                let game = head_lines(&log, 64 << 10).and_then(|l| validate::parse_game_heap(&l));
+                let marker = heap_marker(r);
+                let applied = marker.as_ref().map(|(mb, _)| *mb);
+                let log_time = std::fs::metadata(&log).and_then(|m| m.modified()).ok();
+                let newer = match (log_time, marker.map(|(_, t)| t)) {
+                    (Some(l), Some(m)) => l > m,
+                    (Some(_), None) => true,
+                    _ => false,
+                };
+                validate::effective_heap(status, game, newer, applied)
+            }
+            _ => (None, validate::HeapSource::Driver),
         };
         let pref = valid_rt.and_then(|r| winutil::gpu_preference(&r.larp_exe()));
-        checks.extend(validate::gpu_checks(&gpus, &settings, nv, pref));
+        checks.extend(validate::gpu_checks_from(&gpus, &settings, nv, pref));
         checks.extend(validate::graphics_checks(rt.as_ref(), &gpus, &settings));
         *out.lock().unwrap() = Some(checks);
         *busy.lock().unwrap() = false;
@@ -404,9 +437,13 @@ pub fn fix_nvidia(ctx: &egui::Context, rt: Runtime, mb: u32, result: Shared<Opti
     spawn(ctx, move || {
         let r = winutil::run_elevated(&rt.larp_exe(), &format!("nv-profile --mb {mb}")).and_then(|code| {
             let status = larp_output(&rt, &["nv-profile"], Duration::from_secs(10)).unwrap_or_default();
+            if code == 0 {
+                let _ = std::fs::create_dir_all(rt.logs());
+                let _ = std::fs::write(heap_marker_path(&rt), mb.to_string());
+            }
             match validate::parse_nv_profile(&status) {
-                Some(Some(set)) => Ok(format!("Shader heap configurado em {set} MiB.")),
-                _ if code == 0 => Ok(format!("Shader heap de {mb} MiB aplicado.")),
+                Some(Some(set)) if set >= 1024 => Ok(format!("Shader heap configurado em {set} MiB.")),
+                _ if code == 0 => Ok(format!("Shader heap de {mb} MiB aplicado. O jogo confirma no log quando abrir.")),
                 _ => Err(format!("O larp.exe saiu com código {code}. {}", status.trim())),
             }
         });

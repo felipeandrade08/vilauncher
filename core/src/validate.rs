@@ -242,12 +242,65 @@ pub fn parse_nv_profile(output: &str) -> Option<Option<u32>> {
     num.parse().ok().map(Some)
 }
 
+/// O que o proprio jogo registrou no comeco do log:
+/// `shader heap: 2048 MiB, from the driver profile` ou `shader heap: 512 MiB, the driver's default`.
+pub fn parse_game_heap(lines: &[String]) -> Option<Option<u32>> {
+    lines.iter().find_map(|l| {
+        let at = l.find("shader heap: ")? + "shader heap: ".len();
+        let rest = &l[at..];
+        if rest.contains("the driver's default") {
+            return Some(None);
+        }
+        if !rest.contains("from the driver profile") {
+            return None;
+        }
+        rest.chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse().ok().map(Some)
+    })
+}
+
+/// De onde veio o valor do shader heap.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeapSource {
+    /// `larp.exe nv-profile` leu do driver.
+    Driver,
+    /// O jogo registrou no log da ultima partida.
+    Game,
+    /// A correcao acabou de rodar sem erro; o jogo confirma na proxima partida.
+    JustApplied,
+}
+
+/// Junta o que o `nv-profile` disse, o que o jogo registrou e a correcao recem-aplicada.
+/// O jogo tem a palavra final: e o que vale quando ele abre.
+pub fn effective_heap(status: Option<Option<u32>>, game: Option<Option<u32>>, game_log_is_newer: bool, applied: Option<u32>) -> (Option<Option<u32>>, HeapSource) {
+    let good = |v: Option<Option<u32>>| matches!(v, Some(Some(mb)) if mb >= 1024);
+    if good(status) {
+        return (status, HeapSource::Driver);
+    }
+    if good(game) && (game_log_is_newer || applied.is_none()) {
+        return (game, HeapSource::Game);
+    }
+    if let Some(mb) = applied
+        && !(game_log_is_newer && game == Some(None))
+    {
+        return (Some(Some(mb)), HeapSource::JustApplied);
+    }
+    if game_log_is_newer && game.is_some() {
+        return (game, HeapSource::Game);
+    }
+    (status.or(game), HeapSource::Driver)
+}
+
 pub fn recommended_heap_mb(vram_gb: u32) -> u32 {
     if vram_gb >= 12 { 2048 } else { 1024 }
 }
 
 /// Verificacoes de placa de video. `nv_heap` vem de `larp.exe nv-profile`.
 pub fn gpu_checks(gpus: &[Gpu], settings: &Settings, nv_heap: Option<Option<u32>>, gpu_pref: Option<u32>) -> Vec<Check> {
+    gpu_checks_from(gpus, settings, (nv_heap, HeapSource::Driver), gpu_pref)
+}
+
+pub fn gpu_checks_from(gpus: &[Gpu], settings: &Settings, heap: (Option<Option<u32>>, HeapSource), gpu_pref: Option<u32>) -> Vec<Check> {
+    let (nv_heap, heap_source) = heap;
     let mut out = Vec::new();
     let Some(main) = gpus.first() else {
         out.push(check("Placa de vídeo", Level::Info, "Não foi possível identificar a GPU.", None));
@@ -298,9 +351,16 @@ pub fn gpu_checks(gpus: &[Gpu], settings: &Settings, nv_heap: Option<Option<u32>
     if main.vendor == Vendor::Nvidia {
         let want = recommended_heap_mb(gb);
         match nv_heap {
-            Some(Some(mb)) if mb >= 1024 => {
-                out.push(check("Shader heap NVIDIA", Level::Ok, format!("Configurado em {mb} MiB."), None))
-            }
+            Some(Some(mb)) if mb >= 1024 => out.push(match heap_source {
+                HeapSource::Driver => check("Shader heap NVIDIA", Level::Ok, format!("Configurado em {mb} MiB."), None),
+                HeapSource::Game => check("Shader heap NVIDIA", Level::Ok, format!("{mb} MiB: confirmado pelo jogo na última partida."), None),
+                HeapSource::JustApplied => check(
+                    "Shader heap NVIDIA",
+                    Level::Info,
+                    format!("Aplicado ({mb} MiB). O jogo confirma quando abrir; se o log disser 512 MiB, a correção não pegou."),
+                    None,
+                ),
+            }),
             Some(_) => out.push(check(
                 "Shader heap NVIDIA",
                 Level::Error,
@@ -357,6 +417,11 @@ pub fn worst(checks: &[Check]) -> Level {
 
 #[cfg(test)]
 mod tests {
+
+    fn nv8_for_heap() -> Gpu {
+        Gpu::new("NVIDIA GeForce RTX 3080 Ti", 12 << 30)
+    }
+
     use super::*;
     use std::fs;
 
@@ -440,6 +505,21 @@ mod tests {
         let c = gpu_checks(&[nv8], &s, Some(Some(1024)), None);
         assert_eq!(worst(&c), Level::Ok, "{c:?}");
         let c = gpu_checks(&[Gpu::new("Intel(R) UHD Graphics 620", 128 << 20)], &s, None, None);
+        let _ = c;
+        // o que o jogo registra vale mais que a leitura do nv-profile
+        let set = vec!["build x".to_string(), "nvidia         shader heap: 2048 MiB, from the driver profile".to_string()];
+        let unset = vec!["nvidia         shader heap: 512 MiB, the driver's default".to_string()];
+        assert_eq!(parse_game_heap(&set), Some(Some(2048)));
+        assert_eq!(parse_game_heap(&unset), Some(None));
+        assert_eq!(parse_game_heap(&["nada".to_string()]), None);
+        assert_eq!(effective_heap(None, Some(Some(2048)), true, None), (Some(Some(2048)), HeapSource::Game));
+        assert_eq!(effective_heap(Some(None), Some(Some(2048)), true, None), (Some(Some(2048)), HeapSource::Game), "nv-profile errado, jogo certo");
+        assert_eq!(effective_heap(Some(None), Some(None), false, Some(2048)), (Some(Some(2048)), HeapSource::JustApplied), "aplicou depois da ultima partida");
+        assert_eq!(effective_heap(Some(None), Some(None), true, Some(2048)), (Some(None), HeapSource::Game), "jogou depois e o jogo diz 512: nao pegou");
+        assert_eq!(effective_heap(Some(Some(2048)), Some(None), false, None), (Some(Some(2048)), HeapSource::Driver));
+        assert_eq!(effective_heap(Some(None), None, false, None), (Some(None), HeapSource::Driver));
+        let ok = gpu_checks_from(&[nv8_for_heap()], &s, (Some(Some(2048)), HeapSource::Game), None);
+        assert!(ok.iter().any(|c| c.title == "Shader heap NVIDIA" && c.level == Level::Ok));
         assert_eq!(c.len(), 1);
         assert_eq!(c[0].level, Level::Error);
         assert!(c[0].detail.contains("Intel UHD Graphics 620 é integrada"), "{c:?}");
