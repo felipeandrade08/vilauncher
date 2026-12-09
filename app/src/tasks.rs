@@ -268,6 +268,72 @@ impl Game {
     }
 }
 
+// ------------------------------------------------------------------ pre-carregamento
+
+/// O larp.exe aberto so para compilar os shaders (`LARP_PRELOAD=1`): ele sai sozinho.
+pub struct Preload {
+    game: Game,
+    pub progress: Shared<vilauncher_core::launch::PreloadProgress>,
+    pub log: PathBuf,
+    stop: Arc<AtomicBool>,
+}
+
+impl Preload {
+    pub fn start(ctx: &egui::Context, child: Child, log: PathBuf) -> Self {
+        let game = Game::start(ctx, child, log.clone());
+        let progress = shared(vilauncher_core::launch::PreloadProgress::default());
+        let stop = Arc::new(AtomicBool::new(false));
+        let (p2, s2, l2, ctx2) = (progress.clone(), stop.clone(), log.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            use std::io::{Read, Seek, SeekFrom};
+            let mut pos = 0u64;
+            let mut rest = String::new();
+            while !s2.load(Ordering::Relaxed) {
+                if let Ok(mut f) = std::fs::File::open(&l2)
+                    && f.seek(SeekFrom::Start(pos)).is_ok()
+                {
+                    let mut buf = Vec::new();
+                    if f.take(4 << 20).read_to_end(&mut buf).is_ok() && !buf.is_empty() {
+                        pos += buf.len() as u64;
+                        rest.push_str(&String::from_utf8_lossy(&buf));
+                        let mut pr = p2.lock().unwrap();
+                        while let Some(i) = rest.find('\n') {
+                            pr.line(&rest[..i]);
+                            rest.drain(..=i);
+                        }
+                        drop(pr);
+                        ctx2.request_repaint();
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(500));
+            }
+        });
+        Self { game, progress, log, stop }
+    }
+
+    pub fn finished(&self) -> Option<Option<i32>> {
+        self.game.finished()
+    }
+
+    pub fn cancel(&self) {
+        self.game.kill();
+    }
+
+    pub fn elapsed(&self) -> Duration {
+        self.game.started.elapsed()
+    }
+
+    pub fn progress(&self) -> vilauncher_core::launch::PreloadProgress {
+        self.progress.lock().unwrap().clone()
+    }
+}
+
+impl Drop for Preload {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
 // ------------------------------------------------------------------ desempenho
 
 /// Le o play.log e o sistema a cada segundo enquanto o jogo roda.

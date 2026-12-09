@@ -68,6 +68,10 @@ pub fn plan(rt: &Runtime, game_dir: &Path, s: &Settings, console: Console) -> Pl
             env.push(("LARP_HEAP_FIRST_LANE".into(), if on { "1" } else { "0" }.into()));
         }
     }
+    if s.pipeline_wait {
+        // so de execucao: nao muda o cache de shaders (docs/environment-variables.md do LarpCity)
+        env.push(("LARP_PIPELINE_WAIT_MS".into(), PIPELINE_WAIT_MS.to_string()));
+    }
     if s.mfg_unlocker {
         // Desligado no launcher: nao mexe, vale o que estiver no menu F10.
         env.push(("LARP_MFG_UNLOCKER".into(), "1".into()));
@@ -133,6 +137,59 @@ pub fn spawn(plan: &Plan, launcher_log: &Path) -> std::io::Result<Child> {
     cmd.spawn()
 }
 
+/// Espera por quadro de um shader novo (a sugestao da documentacao do LarpCity).
+pub const PIPELINE_WAIT_MS: u32 = 8;
+
+/// A mesma abertura, mas so para compilar: o larp faz os pipelines que as
+/// partidas anteriores listaram, grava e sai sozinho antes de qualquer
+/// controle (`LARP_PRELOAD=1`, que nao muda o cache).
+pub fn preload(mut plan: Plan) -> Plan {
+    plan.env.retain(|(k, _)| k != "LARP_PRELOAD");
+    plan.env.push(("LARP_PRELOAD".into(), "1".into()));
+    plan
+}
+
+/// Andamento do pre-carregamento lido do log.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PreloadProgress {
+    /// Pipelines na fila no comeco (as que partidas anteriores listaram).
+    pub queued: Option<u64>,
+    /// Ainda sendo feitas (da linha de FPS a cada 5 s).
+    pub left: Option<u64>,
+    pub done: bool,
+}
+
+impl PreloadProgress {
+    pub fn line(&mut self, line: &str) {
+        let l = crate::strip_ansi(line);
+        if l.contains("earlier runs are queued") {
+            self.queued = num_after(&l, "queued=");
+        } else if l.contains("preload done") {
+            self.done = true;
+        } else if let Some(at) = l.find(" being made)") {
+            let digits: String = l[..at].chars().rev().take_while(|c| c.is_ascii_digit()).collect::<Vec<_>>().into_iter().rev().collect();
+            if let Ok(n) = digits.parse() {
+                self.left = Some(n);
+            }
+        }
+    }
+
+    /// 0..1, quando da para saber.
+    pub fn fraction(&self) -> Option<f32> {
+        if self.done {
+            return Some(1.0);
+        }
+        let q = self.queued.filter(|q| *q > 0)?;
+        let left = self.left.unwrap_or(q).min(q);
+        Some(1.0 - left as f32 / q as f32)
+    }
+}
+
+fn num_after(line: &str, key: &str) -> Option<u64> {
+    let at = line.find(key)? + key.len();
+    line[at..].chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse().ok()
+}
+
 /// Linha que o larp grava quando termina de compilar os shaders e libera os controles.
 pub const SHADERS_READY: &str = "every queued one is made";
 
@@ -171,6 +228,32 @@ mod tests {
         assert!(pl.args.ends_with(&["--console".into(), "series-x".into(), "--execute".into()]));
         assert!(!pl.clear_larp_env);
         assert!(get_in(&pl, "LARP_SHADER_REPLACE").is_some());
+    }
+
+    #[test]
+    fn pipeline_wait_and_preload() {
+        let rt = Runtime::new("C:/Larp");
+        let mut s = Settings::default();
+        let pl = plan(&rt, Path::new("D:/GTA"), &s, Console::SeriesS);
+        assert_eq!(get_in(&pl, "LARP_PIPELINE_WAIT_MS"), Some("8"));
+        assert!(get_in(&pl, "LARP_PRELOAD").is_none());
+        let pre = preload(pl.clone());
+        assert_eq!(get_in(&pre, "LARP_PRELOAD"), Some("1"));
+        assert_eq!(pre.args, pl.args, "mesmos argumentos: mesmo cache");
+        s.pipeline_wait = false;
+        assert!(get_in(&plan(&rt, Path::new("D:/GTA"), &s, Console::SeriesS), "LARP_PIPELINE_WAIT_MS").is_none());
+
+        let mut p = PreloadProgress::default();
+        assert_eq!(p.fraction(), None);
+        p.line("\u{1b}[2m2026\u{1b}[0m INFO larp_gpu::pipeline::make: pipelines: those of the title's creations in earlier runs are queued \u{1b}[3mlisted\u{1b}[0m=93725 \u{1b}[3mqueued\u{1b}[0m=90000 quad_mask_variants=505");
+        assert_eq!(p.queued, Some(90000));
+        assert_eq!(p.fraction(), Some(0.0));
+        p.line("INFO larp_gpu::host: 33.7 fps, 29.7 ms/frame (0.6 ms preparing), 1 draws/frame; dropped per frame: 0 without a host pipeline (22500 being made), 0 indirect executions");
+        assert_eq!(p.left, Some(22500));
+        assert!((p.fraction().unwrap() - 0.75).abs() < 1e-6);
+        p.line("INFO larp_gpu::pipeline::make: pipelines: preload done, leaving made=90000 blobs_not_written=0");
+        assert!(p.done);
+        assert_eq!(p.fraction(), Some(1.0));
     }
 
     fn get_in<'a>(pl: &'a Plan, k: &str) -> Option<&'a str> {

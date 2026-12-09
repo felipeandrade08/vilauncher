@@ -11,6 +11,7 @@ use vilauncher_core::diagnose::{self, Diagnosis};
 use vilauncher_core::gpu::{Gpu, Vendor};
 use vilauncher_core::graphics::{self, Picture, Support};
 use vilauncher_core::shadercache;
+use vilauncher_core::profiles::{self, PerfProfile};
 use vilauncher_core::hw::{Hardware, Tier};
 use vilauncher_core::launch;
 use vilauncher_core::perf::{History, Session};
@@ -71,6 +72,10 @@ pub struct App {
     game: Option<Game>,
     /// Medicao de desempenho da sessao em andamento.
     perf: Option<tasks::PerfWatch>,
+    /// larp.exe aberto so para compilar os shaders.
+    preload: Option<tasks::Preload>,
+    /// Perfil pronto que o settings.ini ainda segue (None = personalizado).
+    profile_now: Option<PerfProfile>,
     history: History,
     modal: Option<Modal>,
     toast: Option<(String, Color32, Instant)>,
@@ -139,6 +144,8 @@ impl App {
             upd: Updater::default(),
             upd_handled: true,
             game: None,
+            preload: None,
+            profile_now: None,
             perf: None,
             history: History::default(),
             modal: None,
@@ -175,6 +182,7 @@ impl App {
         if let Err(e) = self.s.save(&self.cfg_dir) {
             self.toast(format!("Não foi possível salvar as configurações: {e}"), ERR);
         }
+        self.refresh_profile();
     }
 
     fn toast(&mut self, msg: impl Into<String>, color: Color32) {
@@ -205,6 +213,80 @@ impl App {
     fn refresh_gfx(&mut self) {
         self.gfx_sup = Support::for_flavor(self.gpus.first(), self.rt.as_ref(), self.s.mfg_unlocker, self.s.flavor);
         self.gfx = self.rt.as_ref().map(graphics::load).unwrap_or_default();
+        self.refresh_profile();
+    }
+
+    /// O perfil escolhido ainda vale? (Mexeu em alguma opcao depois: personalizado.)
+    fn refresh_profile(&mut self) {
+        self.profile_now = match (&self.rt, self.s.perf_profile) {
+            (Some(rt), Some(p)) => {
+                let spec = p.spec(&self.gfx_sup);
+                let text = std::fs::read_to_string(graphics::settings_ini(rt)).unwrap_or_default();
+                (profiles::matches(&text, &spec) && self.console() == spec.console && self.s.stream_budget == spec.stream_budget).then_some(p)
+            }
+            _ => None,
+        };
+    }
+
+    fn apply_profile(&mut self, ctx: &egui::Context, p: PerfProfile) {
+        let Some(rt) = self.rt.clone() else { return };
+        let spec = p.spec(&self.gfx_sup);
+        let path = graphics::settings_ini(&rt);
+        let old = std::fs::read_to_string(&path).unwrap_or_default();
+        let new = profiles::apply_text(&old, &spec);
+        let r = (|| -> std::io::Result<()> {
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            let tmp = path.with_extension("ini.vilauncher-tmp");
+            std::fs::write(&tmp, new)?;
+            std::fs::rename(&tmp, &path)
+        })();
+        if let Err(e) = r {
+            self.info("Não foi possível aplicar o perfil", format!("Não deu para gravar o settings.ini: {e}"), ERR);
+            return;
+        }
+        self.s.console = Some(spec.console);
+        self.s.stream_budget = spec.stream_budget;
+        self.s.perf_profile = Some(p);
+        self.save();
+        self.refresh_gfx();
+        self.recheck(ctx);
+        self.toast(format!("Perfil {} aplicado. Dá para ajustar tudo aqui ou no F10.", p.label()), OK);
+    }
+
+    fn preload_ready(&self) -> Result<(), &'static str> {
+        let Some(rt) = &self.rt else { return Err("Instale o LarpCity primeiro.") };
+        if self.s.game_dir.is_none() {
+            return Err("Escolha a pasta do jogo primeiro.");
+        }
+        if !rt.cache().join("pipelines").join("created-pipelines.bin").is_file() {
+            return Err("Jogue uma vez primeiro: o pré-carregamento compila a lista de shaders que as partidas anteriores deixaram.");
+        }
+        Ok(())
+    }
+
+    fn start_preload(&mut self, ctx: &egui::Context) {
+        if self.game.is_some() || self.preload.is_some() {
+            return;
+        }
+        if let Err(why) = self.preload_ready() {
+            self.info("Ainda não dá para pré-carregar", why, WARN);
+            return;
+        }
+        let (Some(rt), Some(game)) = (self.rt.clone(), self.s.game_dir.clone()) else { return };
+        for d in [rt.cache(), rt.data(), rt.logs()] {
+            let _ = std::fs::create_dir_all(d);
+        }
+        let plan = launch::preload(launch::plan(&rt, &game, &self.s, self.console()));
+        let log = rt.logs().join("vilauncher-preload.log");
+        match launch::spawn(&plan, &log) {
+            Ok(child) => {
+                self.preload = Some(tasks::Preload::start(ctx, child, log));
+                self.toast("Pré-carregando os shaders: o jogo abre e fecha sozinho.", OK);
+            }
+            Err(e) => self.info("Não foi possível pré-carregar", e.to_string(), ERR),
+        }
     }
 
     fn save_gfx(&mut self, ctx: &egui::Context) {
@@ -212,6 +294,7 @@ impl App {
         if let Err(e) = graphics::save(rt, &self.gfx) {
             self.info("Não foi possível salvar os gráficos", e, ERR);
         }
+        self.refresh_profile();
         self.recheck(ctx);
     }
 
@@ -366,6 +449,10 @@ impl App {
     // ------------------------------------------------------------ jogar
 
     fn try_play(&mut self, ctx: &egui::Context) {
+        if self.preload.is_some() {
+            self.toast("Espere o pré-carregamento dos shaders terminar (ou cancele).", WARN);
+            return;
+        }
         if self.rt.is_none() {
             self.info("Falta o LarpCity", "Baixe o LarpCity na aba Atualizações ou indique a pasta Larp em Ajustes.", ERR);
             return;
@@ -437,6 +524,32 @@ impl App {
     // ------------------------------------------------------------ eventos de fundo
 
     fn poll(&mut self, ctx: &egui::Context) {
+        if let Some(pl) = &self.preload {
+            ctx.request_repaint_after(Duration::from_millis(500));
+            if let Some(code) = pl.finished() {
+                let pr = pl.progress();
+                let mins = pl.elapsed().as_secs_f32() / 60.0;
+                let log = pl.log.clone();
+                self.preload = None;
+                match code {
+                    Some(0) => self.info(
+                        "Shaders pré-carregados",
+                        format!("Pronto em {}. Na próxima vez o jogo abre sem a espera da compilação.", minutes_label(mins)),
+                        OK,
+                    ),
+                    None if !pr.done => self.toast("Pré-carregamento cancelado. O que já foi compilado fica salvo.", MUTED),
+                    c => {
+                        let tail = tail_lines(&log, 12).unwrap_or_default().join("\n");
+                        self.info(
+                            "O pré-carregamento parou no meio",
+                            format!("O larp.exe saiu com código {}. O que já foi compilado fica salvo; dá para tentar de novo ou só abrir o jogo.\n\n{tail}", c.map_or("?".into(), |c| c.to_string())),
+                            WARN,
+                        );
+                    }
+                }
+                self.recheck(ctx);
+            }
+        }
         // busca no PC
         if let Some(st) = self.scan.clone() {
             if !st.done.load(Ordering::Acquire) {
@@ -683,6 +796,15 @@ impl App {
                 }
                 ui.end_row();
                 if self.rt.is_some() {
+                    ui.label(RichText::new("Desempenho").color(MUTED));
+                    ui.horizontal(|ui| {
+                        let txt = self.profile_now.map_or("Personalizado".to_string(), |p| format!("Perfil {}", p.label()));
+                        ui.label(RichText::new(txt).size(14.0));
+                        if small_button(ui, "Perfis").clicked() {
+                            self.tab = Tab::Settings;
+                        }
+                    });
+                    ui.end_row();
                     ui.label(RichText::new("Gráficos").color(MUTED));
                     ui.horizontal(|ui| {
                         let problems = self.gfx.problems(&self.gfx_sup);
@@ -709,10 +831,137 @@ impl App {
                 ui.end_row();
             });
         });
-        if self.game.is_none() {
-            ui.label(RichText::new("Na 1ª vez o LarpCity compila os shaders: pode levar alguns minutos, e os controles só respondem quando o contador chega a 100%.").size(12.0).color(MUTED));
+        if self.rt.is_some() && self.game.is_none() {
+            self.shaders_card(ui);
         }
     }
+
+    /// Estado do cache de shaders, pre-carregar e a espera por shaders novos.
+    fn shaders_card(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        let Some(rt) = self.rt.clone() else { return };
+        let gpu = self.hw.main_gpu();
+        let state = shadercache::state(&shadercache::list(&rt.cache()), gpu.and_then(|g| g.driver_raw.as_deref()));
+        let nvidia = gpu.is_some_and(|g| g.vendor == Vendor::Nvidia);
+        let mut start = false;
+        let mut cancel = false;
+        card(ui, Some("SHADERS"), |ui| {
+            if let Some(pl) = &self.preload {
+                let pr = pl.progress();
+                ui.horizontal(|ui| {
+                    ui.add(egui::Spinner::new().size(16.0).color(PINK));
+                    let txt = match (pr.fraction(), pr.queued) {
+                        (Some(f), Some(q)) => format!("Pré-carregando: {:.0}% de {} shaders", f * 100.0, q),
+                        _ => "Pré-carregando: o jogo está abrindo para compilar…".into(),
+                    };
+                    ui.label(txt);
+                });
+                if let Some(f) = pr.fraction() {
+                    ui.add(egui::ProgressBar::new(f).desired_height(8.0).fill(PINK));
+                }
+                ui.label(RichText::new(format!("{} decorridos. O larp.exe fecha sozinho quando terminar; dá para usar o PC enquanto isso.", minutes_label(pl.elapsed().as_secs_f32() / 60.0))).size(12.0).color(MUTED));
+                if button(ui, "Cancelar").clicked() {
+                    cancel = true;
+                }
+                return;
+            }
+            ui.horizontal(|ui| {
+                let (level, txt) = match &state {
+                    shadercache::State::Ready => (Level::Ok, "Compilados para o driver atual: o jogo abre rápido.".to_string()),
+                    shadercache::State::DriverChanged { previous, current } => (
+                        Level::Warn,
+                        format!("O driver mudou ({} → {}): vão ser compilados de novo.", shadercache::driver_label(*previous, nvidia), shadercache::driver_label(*current, nvidia)),
+                    ),
+                    shadercache::State::Unknown => (Level::Info, "Ainda não compilados: a 1ª abertura compila (de 10 a 30 minutos).".to_string()),
+                };
+                status_dot(ui, level);
+                ui.label(RichText::new(txt).size(13.5));
+            });
+            ui.add_space(4.0);
+            let ready = self.preload_ready();
+            ui.horizontal(|ui| {
+                let b = ui.add_enabled_ui(ready.is_ok(), |ui| button(ui, "Pré-carregar shaders")).inner;
+                let b = match &ready {
+                    Ok(()) => b.on_hover_text("Abre o jogo só para compilar os shaders da sua lista e fecha sozinho. Bom depois de atualizar o jogo ou o driver."),
+                    Err(why) => b.on_disabled_hover_text(*why),
+                };
+                if b.clicked() {
+                    start = true;
+                }
+                ui.add_space(8.0);
+                let t = toggle(ui, &mut self.s.pipeline_wait, "Menos travadas ao dirigir");
+                if t.on_hover_text(format!("Quando aparece um shader novo, o jogo espera até {} ms por ele em vez de pular o desenho. Não muda o cache.", launch::PIPELINE_WAIT_MS)).changed() {
+                    self.save();
+                }
+            });
+        });
+        if start {
+            self.start_preload(&ctx);
+        }
+        if cancel && let Some(pl) = &self.preload {
+            pl.cancel();
+        }
+    }
+
+    /// Perfis prontos: um clique ajusta console, graficos e qualidade do jogo.
+    fn profile_card(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        if self.rt.is_none() {
+            return;
+        }
+        let running = self.game.is_some() || self.preload.is_some();
+        let rec = profiles::recommended(&self.hw, &self.history);
+        let mut chosen = None;
+        card(ui, Some("PERFIL DE DESEMPENHO"), |ui| {
+            ui.add_enabled_ui(!running, |ui| {
+                for row in profiles::ALL.chunks(2) {
+                    ui.columns(2, |cols| {
+                        for (col, &p) in cols.iter_mut().zip(row) {
+                            let on = self.profile_now == Some(p);
+                            let stroke = if on { Stroke::new(1.6, PINK) } else { Stroke::new(1.0, Color32::from_white_alpha(28)) };
+                            let fill = if on { Color32::from_rgba_unmultiplied(255, 62, 138, 26) } else { Color32::from_white_alpha(6) };
+                            let w = col.available_width() - 26.0;
+                            let r = egui::Frame::new().fill(fill).stroke(stroke).corner_radius(CornerRadius::same(12)).inner_margin(12.0).show(col, |ui| {
+                                ui.set_width(w);
+                                ui.vertical(|ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.label(RichText::new(p.label()).font(bold(16.0)));
+                                        if p == rec {
+                                            ui.label(RichText::new("IDEAL").font(bold(11.0)).color(GOLD));
+                                        }
+                                    });
+                                    ui.label(RichText::new(p.badge()).size(12.0).color(if on { PINK } else { MUTED }));
+                                });
+                            });
+                            let r = col.interact(r.response.rect, col.scope_id().with(("perfil", p.label())), egui::Sense::click()).on_hover_text(p.about());
+                            if r.hovered() && !running {
+                                col.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                            }
+                            if r.clicked() {
+                                chosen = Some(p);
+                            }
+                        }
+                    });
+                    ui.add_space(6.0);
+                }
+            });
+            let txt = match self.profile_now {
+                Some(p) => format!("Em uso: {}. {}", p.label(), p.about()),
+                None => "Personalizado: valem as suas escolhas abaixo e no F10. Clique num perfil para começar dele.".to_string(),
+            };
+            ui.label(RichText::new(txt).size(12.0).color(MUTED));
+            ui.label(RichText::new(format!("IDEAL: {} (pela placa, pela memória e pelo FPS das suas últimas partidas).", rec.label())).size(12.0).color(MUTED));
+            if running {
+                ui.label(RichText::new("Feche o jogo para trocar de perfil.").size(12.0).color(WARN));
+            }
+        });
+        if let Some(p) = chosen
+            && !running
+        {
+            self.apply_profile(&ctx, p);
+        }
+    }
+
 
     /// Botao JOGAR, sempre visivel embaixo da coluna.
     fn play_area(&mut self, ui: &mut Ui) {
@@ -1517,6 +1766,7 @@ impl App {
         let ctx = ui.ctx().clone();
         let gb = self.vram_gb();
         self.pc_card(ui);
+        self.profile_card(ui);
         self.graphics_card(ui);
         if self.s.flavor == Flavor::LarpAmd {
             self.amd_card(ui);
@@ -1782,6 +2032,10 @@ impl App {
                             if accent_button(ui, "Jogar e compilar").clicked() {
                                 keep = false;
                                 action = Some(Box::new(|a, c| a.play_after_driver_check(c)));
+                            }
+                            if button(ui, "Só pré-carregar agora").on_hover_text("Compila sem entrar no jogo: o larp.exe abre, compila e fecha sozinho.").clicked() {
+                                keep = false;
+                                action = Some(Box::new(|a, c| a.start_preload(c)));
                             }
                             if button(ui, "Agora não").clicked() {
                                 keep = false;

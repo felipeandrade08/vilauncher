@@ -157,6 +157,10 @@ pub struct Settings {
     pub mfg_unlocker: bool,
     /// Canal NVIDIA: tambem oferece as versoes de teste (release candidates).
     pub test_builds: bool,
+    /// Ultimo perfil pronto aplicado (vale enquanto o settings.ini continuar igual a ele).
+    pub perf_profile: Option<crate::profiles::PerfProfile>,
+    /// `LARP_PIPELINE_WAIT_MS=8`: espera ate 8 ms por quadro um shader novo em vez de pular o desenho.
+    pub pipeline_wait: bool,
 }
 
 impl Default for Settings {
@@ -180,6 +184,8 @@ impl Default for Settings {
             shortcut_dismissed: false,
             mfg_unlocker: false,
             test_builds: false,
+            perf_profile: None,
+            pipeline_wait: true,
         }
     }
 }

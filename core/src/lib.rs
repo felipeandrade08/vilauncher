@@ -10,6 +10,7 @@ pub mod hw;
 pub mod launch;
 pub mod perf;
 pub mod scan;
+pub mod profiles;
 pub mod settings;
 pub mod shadercache;
 pub mod sm86;
