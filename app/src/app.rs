@@ -530,6 +530,15 @@ impl App {
             }
             match code {
                 Some(0) => match &session {
+                    Some(sess) if sess.ram_full_min.is_some() => self.info(
+                        "A memória do PC ficou cheia",
+                        format!(
+                            "Nesta sessão ({:.0} fps de média), a memória passou de 90% por {}. Quando isso acontece o Windows usa o disco no lugar da memória e o jogo engasga.\n\nAntes de jogar, feche navegador, Discord e o que mais não precisar. Com o jogo aberto, o painel Ao vivo mostra quais programas estão usando mais memória.",
+                            sess.fps_avg,
+                            minutes_label(sess.ram_full_min.unwrap_or(0.0))
+                        ),
+                        WARN,
+                    ),
                     Some(sess) => self.toast(format!("Jogo fechado: {:.0} fps de média.", sess.fps_avg), OK),
                     None => self.toast("Jogo fechado.", MUTED),
                 },
@@ -1192,6 +1201,34 @@ impl App {
             });
             if sys.gpu.is_none() {
                 ui.label(RichText::new("Temperatura e consumo da placa só aparecem em placas NVIDIA (pelo driver). Uso e VRAM vêm do LarpCity.").size(11.5).color(MUTED));
+            }
+            if live.ram_full {
+                ui.add_space(8.0);
+                egui::Frame::new()
+                    .fill(Color32::from_rgba_unmultiplied(255, 179, 71, 22))
+                    .stroke(Stroke::new(1.0, WARN))
+                    .corner_radius(CornerRadius::same(10))
+                    .inner_margin(12.0)
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(RichText::new("Memória do PC quase cheia").font(bold(15.0)).color(WARN));
+                        ui.label(RichText::new("Com a memória cheia o Windows passa a usar o disco no lugar dela, e o jogo engasga. Feche o que não estiver usando:").size(12.5));
+                        ui.add_space(4.0);
+                        if live.top.is_empty() {
+                            ui.label(RichText::new("Vendo quais programas usam mais…").size(12.5).color(MUTED));
+                        }
+                        egui::Grid::new("ram_top").num_columns(2).spacing(vec2(18.0, 4.0)).show(ui, |ui| {
+                            for p in &live.top {
+                                let name = p.name.trim_end_matches(".exe").trim_end_matches(".EXE");
+                                let name = if p.count > 1 { format!("{name} ({} janelas/processos)", p.count) } else { name.to_string() };
+                                ui.label(RichText::new(name).size(13.0));
+                                ui.label(RichText::new(format!("{} GB", gb(p.bytes))).size(13.0).color(MUTED));
+                                ui.end_row();
+                            }
+                        });
+                        ui.add_space(2.0);
+                        ui.label(RichText::new("O launcher só mostra: não fecha nada nem mexe na memória de ninguém.").size(11.5).color(MUTED));
+                    });
             }
         });
     }
@@ -2119,5 +2156,12 @@ impl eframe::App for App {
         }
 
         self.show_modal(&ctx);
+    }
+}
+
+fn minutes_label(m: f32) -> String {
+    match m.round() as u32 {
+        0 | 1 => "cerca de 1 minuto".into(),
+        n => format!("cerca de {n} minutos"),
     }
 }

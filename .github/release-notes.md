@@ -1,14 +1,10 @@
 ## O que mudou
 
-**Painel ao vivo funcionando com o LarpCity**
-- O painel lia o `logs\play.log`, mas esse arquivo só existe quando o jogo é aberto pelo atalho do próprio LarpCity. Aberto pelo VILAUNCHER, o jogo escreve no `vilauncher-ultimo.log`. Agora o launcher lê esse arquivo: o FPS ao vivo, o aviso de "Shaders prontos" e o histórico de desempenho voltam a funcionar.
-- O leitor de log não relê mais o arquivo do começo enquanto ele cresce.
-
-**Tela de crash mais útil**
-- Mostra o trecho do log onde o jogo caiu, e não o envio do relatório que vem depois.
-- Sem os códigos de cor de terminal no meio do texto.
-- A dica sobre placas AMD RX 9000 só aparece para quem tem placa AMD.
-- Nova dica: se o jogo caiu logo depois de trocar o upscaler ou a geração de quadros com ele aberto, troque essas opções com o jogo fechado.
+**Aviso de memória cheia**
+- Com o jogo aberto, quando a memória do PC passa de 90%, o painel **Ao vivo** (aba Jogar) mostra um aviso e os programas que mais estão usando memória agora (somando as janelas de cada um, como as abas do navegador).
+- Processos do Windows e o próprio jogo ficam de fora da lista, porque não dá para fechá-los.
+- Ao fechar o jogo, se a memória ficou cheia por mais de 30 segundos, o launcher avisa por quanto tempo e o que fazer.
+- O launcher **só mostra**: não fecha programas, não "limpa" a memória e não empurra nada para o disco (isso causaria mais engasgos no jogo).
 
 ## Como usar
 

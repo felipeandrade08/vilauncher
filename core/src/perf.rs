@@ -131,6 +131,17 @@ pub struct Live {
     pub card_mb: Option<(u32, u32)>,
     pub shaders_ready: bool,
     pub sys: Option<SysSample>,
+    /// Memoria do PC acima de `RAM_FULL` agora.
+    pub ram_full: bool,
+    /// Programas que mais usam memoria (lido so quando ela esta cheia).
+    pub top: Vec<crate::sysmon::ProcMem>,
+}
+
+/// Acima disto o Windows comeca a usar o disco no lugar da memoria e o jogo engasga.
+pub const RAM_FULL: f64 = 0.90;
+
+pub fn ram_full(used: u64, total: u64) -> bool {
+    total > 0 && used as f64 / total as f64 >= RAM_FULL
 }
 
 /// Junta os numeros de uma sessao de jogo.
@@ -149,6 +160,7 @@ pub struct Recorder {
     ram_peak: u64,
     ram_total: u64,
     seconds: f32,
+    ram_full_secs: f32,
 }
 
 fn avg(v: &[f32]) -> Option<f32> {
@@ -205,6 +217,10 @@ impl Recorder {
                 self.gpu_vram_peak = self.gpu_vram_peak.max(g.vram_used);
             }
         }
+        self.live.ram_full = ram_full(s.ram_used, s.ram_total);
+        if self.live.ram_full {
+            self.ram_full_secs += dt;
+        }
         self.live.sys = Some(s);
     }
 
@@ -236,6 +252,7 @@ impl Recorder {
             cpu_avg: avg(&self.cpu),
             ram_peak_mb: (self.ram_peak > 0).then_some((self.ram_peak >> 20) as u32),
             ram_total_mb: (self.ram_total > 0).then_some((self.ram_total >> 20) as u32),
+            ram_full_min: (self.ram_full_secs >= 30.0).then_some(self.ram_full_secs / 60.0),
         })
     }
 }
@@ -264,6 +281,8 @@ pub struct Session {
     pub cpu_avg: Option<f32>,
     pub ram_peak_mb: Option<u32>,
     pub ram_total_mb: Option<u32>,
+    /// Minutos com a memoria do PC acima de 90%.
+    pub ram_full_min: Option<f32>,
 }
 
 /// Historico salvo em `perf-history.json` na pasta de configuracao.

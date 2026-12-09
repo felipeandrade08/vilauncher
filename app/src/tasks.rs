@@ -289,6 +289,7 @@ impl PerfWatch {
             let mut tail = vilauncher_core::perf::LogTail::from_start(play_log);
             let mut mon = vilauncher_core::sysmon::Monitor::new(Some(&gpu2));
             let mut last = Instant::now();
+            let mut top_at: Option<Instant> = None;
             mon.sample(); // base do processador
             while !stop2.load(Ordering::Relaxed) {
                 std::thread::sleep(Duration::from_millis(1000));
@@ -302,6 +303,16 @@ impl PerfWatch {
                         r.log(l);
                     }
                     r.sys(s, dt);
+                    // com a memoria cheia, quem esta usando (a cada 10 s; so le)
+                    if !r.live.ram_full {
+                        r.live.top.clear();
+                        top_at = None;
+                    } else if top_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(10)) {
+                        top_at = Some(Instant::now());
+                        drop(r);
+                        let top = vilauncher_core::sysmon::top_processes(5);
+                        rec2.lock().unwrap().live.top = top;
+                    }
                 }
                 ctx2.request_repaint();
             }

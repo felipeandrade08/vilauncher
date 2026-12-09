@@ -312,3 +312,115 @@ mod tests {
         }
     }
 }
+
+// ------------------------------------------------------------------ programas
+
+/// Memoria que um programa usa agora (somando todos os processos com o mesmo nome).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProcMem {
+    pub name: String,
+    pub bytes: u64,
+    pub count: u32,
+}
+
+/// Processos do proprio Windows e do jogo: nao adianta sugerir fechar.
+const NOT_CLOSABLE: &[&str] = &[
+    "system", "registry", "memory compression", "secure system", "smss.exe", "csrss.exe", "wininit.exe", "services.exe",
+    "lsass.exe", "winlogon.exe", "dwm.exe", "svchost.exe", "fontdrvhost.exe", "explorer.exe", "msmpeng.exe",
+    "larp.exe", "vilauncher.exe", "game_scarlett_master.exe",
+];
+
+/// Junta por nome, tira o que nao da para fechar e devolve os `n` maiores.
+pub fn group_top(list: impl IntoIterator<Item = (String, u64)>, n: usize) -> Vec<ProcMem> {
+    let mut by: std::collections::HashMap<String, ProcMem> = std::collections::HashMap::new();
+    for (name, bytes) in list {
+        let key = name.to_ascii_lowercase();
+        if NOT_CLOSABLE.contains(&key.as_str()) || bytes == 0 {
+            continue;
+        }
+        let e = by.entry(key).or_insert(ProcMem { name, bytes: 0, count: 0 });
+        e.bytes += bytes;
+        e.count += 1;
+    }
+    let mut v: Vec<ProcMem> = by.into_values().collect();
+    v.sort_by(|a, b| b.bytes.cmp(&a.bytes).then(a.name.cmp(&b.name)));
+    v.truncate(n);
+    v
+}
+
+/// Os programas que mais usam memoria agora. So le: nao mexe em nada.
+pub fn top_processes(n: usize) -> Vec<ProcMem> {
+    group_top(process_memory(), n)
+}
+
+#[cfg(windows)]
+fn process_memory() -> Vec<(String, u64)> {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS};
+    use windows_sys::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    let mut out = Vec::new();
+    // SAFETY: chamadas do Windows com estruturas do tamanho que pedem; os handles sao fechados.
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snap == INVALID_HANDLE_VALUE || snap.is_null() {
+            return out;
+        }
+        let mut e: PROCESSENTRY32W = std::mem::zeroed();
+        e.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut ok = Process32FirstW(snap, &mut e) != 0;
+        while ok {
+            let len = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(e.szExeFile.len());
+            let name = String::from_utf16_lossy(&e.szExeFile[..len]);
+            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, e.th32ProcessID);
+            if !h.is_null() {
+                let mut m: PROCESS_MEMORY_COUNTERS = std::mem::zeroed();
+                m.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+                if K32GetProcessMemoryInfo(h, &mut m, m.cb) != 0 {
+                    out.push((name, m.WorkingSetSize as u64));
+                }
+                CloseHandle(h);
+            }
+            ok = Process32NextW(snap, &mut e) != 0;
+        }
+        CloseHandle(snap);
+    }
+    out
+}
+
+/// Para testar a interface: `VILAUNCHER_FAKE_PROCS="chrome.exe:2.1;chrome.exe:0.6;Discord.exe:0.8"` (GB).
+#[cfg(not(windows))]
+fn process_memory() -> Vec<(String, u64)> {
+    std::env::var("VILAUNCHER_FAKE_PROCS")
+        .unwrap_or_default()
+        .split(';')
+        .filter_map(|p| {
+            let (n, gb) = p.rsplit_once(':')?;
+            Some((n.trim().to_string(), (gb.trim().parse::<f64>().ok()? * (1u64 << 30) as f64) as u64))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod proc_tests {
+    use super::*;
+    #[test]
+    fn groups_and_skips_windows_and_game() {
+        let g = 1u64 << 30;
+        let top = group_top(
+            [
+                ("chrome.exe".to_string(), 2 * g),
+                ("Chrome.exe".to_string(), g),
+                ("Discord.exe".to_string(), g / 2),
+                ("larp.exe".to_string(), 9 * g),
+                ("svchost.exe".to_string(), g),
+                ("obs64.exe".to_string(), g),
+                ("zero.exe".to_string(), 0),
+            ],
+            2,
+        );
+        assert_eq!(top.len(), 2);
+        assert_eq!((top[0].name.as_str(), top[0].bytes, top[0].count), ("chrome.exe", 3 * g, 2));
+        assert_eq!(top[1].name, "obs64.exe");
+    }
+}
