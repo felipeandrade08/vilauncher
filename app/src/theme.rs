@@ -410,16 +410,6 @@ fn palm(painter: &egui::Painter, base: Pos2, h: f32, lean: f32, time: f64, ink: 
     painter.circle_filled(top, h * 0.03, ink);
 }
 
-/// Escurece a lateral esquerda (onde ficam os controles) e a base, para leitura.
-pub fn readability_overlay(painter: &egui::Painter, r: Rect, photo: bool) {
-    let (a0, a1) = if photo { (200, 120) } else { (235, 190) };
-    let dark = Color32::from_rgba_unmultiplied(12, 6, 28, a0);
-    let left = Rect::from_x_y_ranges(r.left()..=(r.left() + r.width() * if photo { 0.55 } else { 0.66 }), r.y_range());
-    hgradient(painter, left, &[(0.0, dark), (0.62, Color32::from_rgba_unmultiplied(12, 6, 28, a1)), (1.0, Color32::TRANSPARENT)]);
-    let bottom = Rect::from_x_y_ranges(r.x_range(), (r.bottom() - 90.0)..=r.bottom());
-    vgradient(painter, bottom, &[(0.0, Color32::TRANSPARENT), (1.0, Color32::from_rgba_unmultiplied(8, 4, 20, 220))]);
-}
-
 /// Icone da janela (sol com faixas), gerado na hora.
 pub fn icon_rgba(size: u32) -> Vec<u8> {
     let mut out = vec![0u8; (size * size * 4) as usize];

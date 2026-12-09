@@ -128,6 +128,83 @@ impl Default for AmdOptions {
     }
 }
 
+/// Camera do carro depois de mexer o mouse (`LARP_VEHICLE_AUTO_CENTER`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum VehicleCenter {
+    On,
+    Auto,
+    Off,
+}
+
+/// Icones dos botoes no jogo (`LARP_PROMPTS`). `Auto` segue o controle escolhido.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Prompts {
+    Auto,
+    Keys,
+    Xbox,
+    PlayStation,
+}
+
+/// Opcoes do LarpCity que viram variaveis LARP_* (docs/environment-variables.md).
+/// `None` = o padrao do LarpCity / do controle escolhido.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Extras {
+    pub prompts: Prompts,
+    pub first_person: bool,
+    pub vehicle_center: Option<VehicleCenter>,
+    /// Camera do mouse 1:1 (`direct`) ou como analogico (`stick`).
+    pub mouse_direct: bool,
+    /// Multiplica a sensibilidade padrao (0.0015 rad por contagem).
+    pub mouse_sens: f32,
+    /// Cor fixa da luz do DualSense (`#RRGGBB`, `off`...); `None` = o jogo controla.
+    pub ds_lightbar: Option<String>,
+    /// Gatilhos firmes (`wall`) em vez da vibracao dinamica.
+    pub ds_trigger_wall: bool,
+    /// Vibracao fina do DualSense por USB; `None` = automatico.
+    pub ds_haptics: Option<bool>,
+    pub ds_gain_db: Option<f32>,
+    pub hdr: bool,
+    pub hdr_paper_white: u32,
+    pub hdr_max_nits: Option<u32>,
+    pub stretch: bool,
+    /// 0 = nao pula, 1 = videos de abertura, 2 = todos (o menu fica escuro).
+    pub skip_videos: u8,
+    pub load_mods: bool,
+    /// Menus de mod que usam o controle (Z-ROX): `LARP_TRAINER=1`.
+    pub trainer: bool,
+    /// Registra qual comando da placa falhou num crash 0x887A0005.
+    pub dred: bool,
+}
+
+pub const MOUSE_SENS_BASE: f32 = 0.0015;
+
+impl Default for Extras {
+    fn default() -> Self {
+        Self {
+            prompts: Prompts::Auto,
+            first_person: false,
+            vehicle_center: None,
+            mouse_direct: true,
+            mouse_sens: 1.0,
+            ds_lightbar: None,
+            ds_trigger_wall: false,
+            ds_haptics: None,
+            ds_gain_db: None,
+            hdr: false,
+            hdr_paper_white: 150,
+            hdr_max_nits: None,
+            stretch: false,
+            skip_videos: 0,
+            load_mods: true,
+            trainer: false,
+            dred: false,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -161,6 +238,11 @@ pub struct Settings {
     pub perf_profile: Option<crate::profiles::PerfProfile>,
     /// `LARP_PIPELINE_WAIT_MS=8`: espera ate 8 ms por quadro um shader novo em vez de pular o desenho.
     pub pipeline_wait: bool,
+    pub extras: Extras,
+    /// Pasta com imagens que trocam de fundo; `None` = fundo unico.
+    pub bg_folder: Option<PathBuf>,
+    /// Minutos entre um fundo e outro.
+    pub bg_minutes: u32,
 }
 
 impl Default for Settings {
@@ -186,6 +268,9 @@ impl Default for Settings {
             test_builds: false,
             perf_profile: None,
             pipeline_wait: true,
+            extras: Extras::default(),
+            bg_folder: None,
+            bg_minutes: 10,
         }
     }
 }

@@ -1,11 +1,13 @@
 //! Janela principal do VILAUNCHER.
 
+mod pages;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use egui::{Color32, CornerRadius, Rect, RichText, Stroke, Ui, UiBuilder, pos2, vec2};
+use egui::{Color32, CornerRadius, Rect, RichText, Stroke, Ui, pos2, vec2};
 use vilauncher_core::backup::{self, Backup};
 use vilauncher_core::diagnose::{self, Diagnosis};
 use vilauncher_core::gpu::{Gpu, Vendor};
@@ -17,13 +19,14 @@ use vilauncher_core::launch;
 use vilauncher_core::perf::{History, Session};
 use vilauncher_core::update;
 use vilauncher_core::scan::{self, ScanState};
-use vilauncher_core::settings::{self, Channel, Console, Flavor, Input, Settings};
+use vilauncher_core::settings::{self, Channel, Console, Flavor, Settings};
 use vilauncher_core::validate::{self, Check, Fix, Level};
 use vilauncher_core::{GAME_EXE, RELEASES_PAGE, Runtime, config_dir, human_bytes, tail_lines, winutil};
 
 use crate::tasks::{self, Game, Shared, Upd, Updater, shared};
 use crate::theme::*;
 use crate::widgets::*;
+use pages::SetTab;
 
 /// Quanto tempo o aviso (toast) fica na tela, e a duracao da entrada e da saida.
 const TOAST_SECS: f32 = 5.0;
@@ -32,9 +35,12 @@ const TOAST_FADE_OUT: f32 = 0.45;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
-    Play,
+    Home,
+    Graphics,
+    Controls,
+    Performance,
+    Mods,
     Check,
-    Update,
     Settings,
 }
 
@@ -84,6 +90,12 @@ pub struct App {
     backups: Vec<Backup>,
     show_all_backups: bool,
     shortcuts_ok: bool,
+    set_tab: SetTab,
+    news: Shared<Option<Result<Vec<update::Release>, String>>>,
+    news_asked: bool,
+    bg_list: Vec<PathBuf>,
+    bg_idx: usize,
+    bg_at: Instant,
 }
 
 /// Onde procurar a pasta da versao: a salva e as padroes ao lado do launcher.
@@ -134,7 +146,7 @@ impl App {
             hw,
             gfx: Picture::default(),
             gfx_sup: Support::default(),
-            tab: Tab::Play,
+            tab: Tab::Home,
             bg: None,
             checks: shared(None),
             checks_busy: shared(false),
@@ -155,12 +167,23 @@ impl App {
             backups: Vec::new(),
             show_all_backups: false,
             shortcuts_ok: winutil::shortcuts_exist(),
+            set_tab: SetTab::Folders,
+            news: shared(None),
+            news_asked: false,
+            bg_list: Vec::new(),
+            bg_idx: 0,
+            bg_at: Instant::now(),
         };
         app.refresh_backups();
         app.refresh_gfx();
         app.history = History::load(&app.cfg_dir);
         if let Some(p) = app.s.background.clone() {
             app.bg = load_background(&cc.egui_ctx, &p);
+        }
+        if app.s.bg_folder.is_some() {
+            app.load_bg_list();
+            app.bg_idx = app.bg_list.len().saturating_sub(1);
+            app.next_background(&cc.egui_ctx);
         }
         app.save();
         if app.rt.is_none() || app.s.game_dir.is_none() {
@@ -380,7 +403,7 @@ impl App {
         self.scan = Some(st);
         self.scan_auto = auto;
         self.scan_handled = false;
-        self.tab = Tab::Play;
+        self.tab = Tab::Home;
     }
 
     fn pick_folder(title: &str) -> Option<PathBuf> {
@@ -390,7 +413,7 @@ impl App {
     fn apply_fix(&mut self, ctx: &egui::Context, fix: Fix) {
         match fix {
             Fix::InstallRuntime => {
-                self.tab = Tab::Update;
+                { self.tab = Tab::Settings; self.set_tab = SetTab::Updates; }
                 if !self.upd.busy() {
                     self.upd.check(ctx, self.channel(), self.s.test_builds, self.s.flavor, self.rt.clone());
                     self.upd_handled = false;
@@ -442,7 +465,7 @@ impl App {
             }
             Fix::ClearCache => self.modal = Some(Modal::ConfirmClearCache),
             Fix::OpenReleases => winutil::open_url(RELEASES_PAGE),
-            Fix::OpenGraphics => self.tab = Tab::Settings,
+            Fix::OpenGraphics => self.tab = Tab::Graphics,
         }
     }
 
@@ -693,149 +716,6 @@ impl App {
 
     // ------------------------------------------------------------ telas
 
-    fn tab_play(&mut self, ui: &mut Ui) {
-        let ctx = ui.ctx().clone();
-        let checks = self.current_checks();
-        let game_level = checks
-            .iter()
-            .filter(|c| ["Pasta do jogo", "Arquivos .rpf", "Banco de texturas"].contains(&c.title.as_str()))
-            .map(|c| c.level)
-            .max()
-            .unwrap_or(Level::Info);
-
-        if self.game.is_some() {
-            self.live_card(ui);
-        } else if let Some(last) = self.history.last().cloned() {
-            session_card(ui, &last);
-        }
-
-        if cfg!(windows) && !self.shortcuts_ok && !self.s.shortcut_dismissed {
-            card(ui, None, |ui| {
-                ui.label(RichText::new("Criar atalho do VILAUNCHER na Área de Trabalho e no Menu Iniciar?").font(bold(14.5)));
-                ui.horizontal(|ui| {
-                    if accent_button(ui, "Criar atalhos").clicked() {
-                        self.job_label = Some("Criando atalhos…");
-                        tasks::make_shortcuts(&ctx, self.job.clone());
-                    }
-                    if button(ui, "Agora não").clicked() {
-                        self.s.shortcut_dismissed = true;
-                        self.save();
-                    }
-                });
-            });
-        }
-
-        card(ui, Some("PASTA DO JOGO"), |ui| {
-            ui.horizontal(|ui| {
-                match &self.s.game_dir {
-                    Some(g) => {
-                        status_dot(ui, game_level);
-                        ui.add(egui::Label::new(RichText::new(g.display().to_string()).size(14.0)).truncate());
-                    }
-                    None => {
-                        status_dot(ui, Level::Error);
-                        ui.label(RichText::new("Ainda não encontrada").color(MUTED));
-                    }
-                }
-            });
-            ui.horizontal(|ui| {
-                let scanning = self.scan.as_ref().is_some_and(|s| !s.done.load(Ordering::Acquire));
-                if ui.add_enabled_ui(!scanning, |ui| accent_button(ui, "Procurar no PC")).inner.clicked() {
-                    self.start_scan(&ctx, false);
-                }
-                if button(ui, "Escolher pasta…").clicked() {
-                    self.apply_fix(&ctx, Fix::ChooseGame);
-                }
-            });
-            self.scan_panel(ui);
-        });
-
-        if self.rt.is_none() {
-            let name = self.s.flavor.label();
-            let title = name.to_uppercase();
-            card(ui, Some(&title), |ui| {
-                ui.horizontal(|ui| {
-                    status_dot(ui, Level::Error);
-                    ui.label(format!("O {name} (que roda o jogo no PC) não está instalado."));
-                });
-                ui.horizontal(|ui| {
-                    if accent_button(ui, "Baixar LarpCity").clicked() {
-                        self.apply_fix(&ctx, Fix::InstallRuntime);
-                    }
-                    if button(ui, "Já tenho: escolher pasta").clicked() {
-                        self.apply_fix(&ctx, Fix::ChooseRuntime);
-                    }
-                });
-            });
-        }
-
-        let gb = self.vram_gb();
-        let rec = Console::recommended(gb);
-        card(ui, Some("COMO JOGAR"), |ui| {
-            egui::Grid::new("como").num_columns(2).spacing(vec2(14.0, 10.0)).show(ui, |ui| {
-                ui.label(RichText::new("Perfil").color(MUTED));
-                ui.horizontal(|ui| {
-                    let mut c = self.console();
-                    if segmented(ui, &mut c, &[(Console::SeriesS, "Series S", Some("Para placas de 8 a 12 GB de VRAM")), (Console::SeriesX, "Series X", Some("Para placas de 16 GB de VRAM ou mais"))]) {
-                        self.s.console = Some(c);
-                        self.save();
-                        self.recheck(&ctx);
-                    }
-                    if self.gpus.first().is_some_and(|g| g.integrated) {
-                        chip(ui, "Placa integrada: abaixo do mínimo", ERR).on_hover_text("Veja a aba Verificação.");
-                    } else if gb > 0 {
-                        chip(ui, &format!("{} recomendado", rec.label()), TEAL);
-                    }
-                });
-                ui.end_row();
-                ui.label(RichText::new("Controle").color(MUTED));
-                let mut i = self.s.input;
-                if segmented(ui, &mut i, &[(Input::KeyboardMouse, "Teclado + Mouse", None), (Input::Xbox, "Xbox", None), (Input::PlayStation, "PlayStation", Some("DualSense / DualShock 4 por USB ou Bluetooth. Feche o Steam e o DS4Windows."))]) {
-                    self.s.input = i;
-                    self.save();
-                }
-                ui.end_row();
-                if self.rt.is_some() {
-                    ui.label(RichText::new("Desempenho").color(MUTED));
-                    ui.horizontal(|ui| {
-                        let txt = self.profile_now.map_or("Personalizado".to_string(), |p| format!("Perfil {}", p.label()));
-                        ui.label(RichText::new(txt).size(14.0));
-                        if small_button(ui, "Perfis").clicked() {
-                            self.tab = Tab::Settings;
-                        }
-                    });
-                    ui.end_row();
-                    ui.label(RichText::new("Gráficos").color(MUTED));
-                    ui.horizontal(|ui| {
-                        let problems = self.gfx.problems(&self.gfx_sup);
-                        if !problems.is_empty() {
-                            status_dot(ui, Level::Warn);
-                        }
-                        ui.label(RichText::new(self.gfx.summary(&self.gfx_sup)).size(14.0));
-                        if small_button(ui, "Ajustar").clicked() {
-                            self.tab = Tab::Settings;
-                        }
-                    });
-                    ui.end_row();
-                }
-                ui.label("");
-                ui.horizontal(|ui| {
-                    if toggle(ui, &mut self.s.borderless, "Tela cheia").changed() {
-                        self.save();
-                    }
-                    ui.add_space(14.0);
-                    if toggle(ui, &mut self.s.skip_intro, "Pular abertura").changed() {
-                        self.save();
-                    }
-                });
-                ui.end_row();
-            });
-        });
-        if self.rt.is_some() && self.game.is_none() {
-            self.shaders_card(ui);
-        }
-    }
-
     /// Estado do cache de shaders, pre-carregar e a espera por shaders novos.
     fn shaders_card(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
@@ -1063,6 +943,13 @@ impl App {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.add_enabled_ui(!busy, |ui| button(ui, "Verificar de novo")).inner.clicked() {
                         self.recheck(&ctx);
+                    }
+                    let fixes = self.auto_fixes(&self.current_checks());
+                    if !fixes.is_empty() {
+                        let names: Vec<String> = fixes.iter().map(|f| f.label()).collect();
+                        if accent_button(ui, "Corrigir tudo").on_hover_text(format!("Faz em sequência: {}. Escolher pasta continua com você.", names.join(", "))).clicked() {
+                            self.fix_all(&ctx);
+                        }
                     }
                 });
             });
@@ -1762,16 +1649,10 @@ impl App {
         }
     }
 
-    fn tab_settings(&mut self, ui: &mut Ui) {
+    #[allow(unused_variables)]
+    fn stream_card(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         let gb = self.vram_gb();
-        self.pc_card(ui);
-        self.profile_card(ui);
-        self.graphics_card(ui);
-        if self.s.flavor == Flavor::LarpAmd {
-            self.amd_card(ui);
-        }
-        self.history_card(ui);
         card(ui, Some("DESEMPENHO"), |ui| {
             ui.horizontal(|ui| {
                 ui.label("Orçamento de streaming");
@@ -1796,7 +1677,12 @@ impl App {
             };
             ui.label(RichText::new(tip).size(12.5).color(MUTED));
         });
+    }
 
+    #[allow(unused_variables)]
+    fn backups_card(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        let gb = self.vram_gb();
         card(ui, Some("SAVES E BACKUPS"), |ui| {
             match self.rt.clone() {
                 None => {
@@ -1855,7 +1741,12 @@ impl App {
                 }
             }
         });
+    }
 
+    #[allow(unused_variables)]
+    fn shortcuts_card(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        let gb = self.vram_gb();
         if cfg!(windows) {
             card(ui, Some("ATALHOS"), |ui| {
                 ui.horizontal(|ui| {
@@ -1874,7 +1765,12 @@ impl App {
                 }
             });
         }
+    }
 
+    #[allow(unused_variables)]
+    fn appearance_card(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        let gb = self.vram_gb();
         card(ui, Some("APARÊNCIA"), |ui| {
             ui.horizontal(|ui| {
                 if accent_button(ui, "Trocar fundo").clicked() {
@@ -1908,7 +1804,12 @@ impl App {
                 ui.label(RichText::new("Com isso ligado o launcher não consegue avisar se o jogo fechar com erro.").size(12.0).color(WARN));
             }
         });
+    }
 
+    #[allow(unused_variables)]
+    fn tools_card(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        let gb = self.vram_gb();
         card(ui, Some("PASTAS E FERRAMENTAS"), |ui| {
             match self.rt.clone() {
                 Some(rt) => {
@@ -1952,7 +1853,12 @@ impl App {
                 }
             }
         });
+    }
 
+    #[allow(unused_variables)]
+    fn about_card(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        let gb = self.vram_gb();
         card(ui, Some("SOBRE"), |ui| {
             ui.label(RichText::new(format!("VILAUNCHER {}", env!("CARGO_PKG_VERSION"))).font(bold(15.0)));
             ui.label(RichText::new("Launcher para o LarpCity (GPL-3.0). Não contém nem baixa arquivos do jogo: use a sua própria cópia.").size(12.5).color(MUTED));
@@ -2160,64 +2066,6 @@ impl App {
         }
     }
 
-    fn badge(&self, tab: Tab) -> Option<Color32> {
-        match tab {
-            Tab::Check => {
-                let c = self.current_checks();
-                match validate::worst(&c) {
-                    Level::Error => Some(ERR),
-                    Level::Warn => Some(WARN),
-                    _ => None,
-                }
-            }
-            Tab::Update => matches!(self.upd.get(), Upd::Available(..) | Upd::NotInstalled(..)).then_some(GOLD),
-            _ => None,
-        }
-    }
-
-    fn tabs(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            for (t, label) in [(Tab::Play, "JOGAR"), (Tab::Check, "VERIFICAÇÃO"), (Tab::Update, "ATUALIZAÇÕES"), (Tab::Settings, "AJUSTES")] {
-                let r = tab_button(ui, label, self.tab == t);
-                if let Some(c) = self.badge(t) {
-                    // bolinha de aviso com anel escuro para destacar da pilula
-                    let p = r.rect.right_top() + vec2(-5.0, 5.0);
-                    ui.painter().circle_filled(p, 6.5, Color32::from_rgb(16, 8, 32));
-                    ui.painter().circle_filled(p, 4.5, c);
-                }
-                if r.clicked() {
-                    self.tab = t;
-                }
-            }
-        });
-    }
-
-    fn footer(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            if let Some(g) = self.gpus.first() {
-                let (txt, col) = if g.integrated {
-                    (format!("{}  ·  integrada", g.short_name()), ERR)
-                } else {
-                    (format!("{}  ·  {}", g.short_name(), g.vram_label()), LAVENDER)
-                };
-                if chip(ui, &txt, col).interact(egui::Sense::click()).on_hover_text("Ver o hardware do PC").clicked() {
-                    self.tab = Tab::Settings;
-                }
-            }
-            match self.upd.get() {
-                Upd::UpToDate(r) => {
-                    chip(ui, &format!("{} {}", self.s.flavor.label(), r.tag_name), OK);
-                }
-                Upd::Available(r, _) => {
-                    if chip(ui, &format!("Atualização {} disponível", r.tag_name), GOLD).interact(egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                        self.tab = Tab::Update;
-                    }
-                }
-                _ => {}
-            }
-        });
-    }
 }
 
 /// Resumo da ultima sessao (aba Jogar).
@@ -2354,46 +2202,13 @@ impl eframe::App for App {
             Some(t) => paint_cover(&painter, screen, t),
             None => {
                 sunset(&painter, screen, ctx.input(|i| i.time));
-                ctx.request_repaint_after(Duration::from_millis(50));
+                // com o jogo aberto o fundo quase nao se mexe: o processador fica para o jogo
+                let every = if self.game.is_some() || self.preload.is_some() { 1000 } else { 50 };
+                ctx.request_repaint_after(Duration::from_millis(every));
             }
         }
-        readability_overlay(&painter, screen, self.bg.is_some());
-
-        // coluna da esquerda
-        let col_w = (screen.width() * 0.46).clamp(470.0, 560.0);
-        let left = screen.left() + 40.0;
-        let title_rect = gradient_text(&painter, pos2(left, screen.top() + 22.0), "VILAUNCHER", title_font(58.0), TITLE_STOPS);
-        painter.text(
-            pos2(left + 3.0, title_rect.bottom() + 2.0),
-            egui::Align2::LEFT_TOP,
-            "LAUNCHER PARA O LARPCITY",
-            bold(12.5),
-            Color32::from_rgba_unmultiplied(255, 255, 255, 190),
-        );
-        let top = title_rect.bottom() + 26.0;
-        let play_h = if self.game.is_some() { 120.0 } else { 84.0 };
-        let bottom = screen.bottom() - 56.0;
-        let content = Rect::from_min_max(pos2(left, top), pos2(left + col_w, bottom - play_h - 4.0));
-        ui.scope_builder(UiBuilder::new().max_rect(content), |ui| {
-            self.tabs(ui);
-            ui.add_space(2.0);
-            // cada aba com a sua rolagem (senao uma aba abre rolada onde a outra parou)
-            egui::ScrollArea::vertical().id_salt(("aba", self.tab as u8)).auto_shrink([false, false]).show(ui, |ui| {
-                ui.set_width(ui.available_width() - 2.0); // alinha os cartoes com o botao JOGAR
-                match self.tab {
-                    Tab::Play => self.tab_play(ui),
-                    Tab::Check => self.tab_check(ui),
-                    Tab::Update => self.tab_update(ui),
-                    Tab::Settings => self.tab_settings(ui),
-                }
-                ui.add_space(8.0);
-            });
-        });
-        let play_rect = Rect::from_min_max(pos2(left, bottom - play_h + 10.0), pos2(left + col_w - 8.0, bottom));
-        ui.scope_builder(UiBuilder::new().max_rect(play_rect), |ui| self.play_area(ui));
-
-        let foot = Rect::from_min_max(pos2(left, screen.bottom() - 44.0), pos2(screen.right() - 20.0, screen.bottom() - 8.0));
-        ui.scope_builder(UiBuilder::new().max_rect(foot), |ui| self.footer(ui));
+        self.tick_background(&ctx);
+        self.shell(ui);
 
         if let Some((msg, color, t0)) = &self.toast {
             // entra subindo e some aos poucos

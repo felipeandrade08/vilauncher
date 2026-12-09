@@ -34,6 +34,8 @@ pub struct Release {
     pub draft: bool,
     #[serde(default)]
     pub assets: Vec<Asset>,
+    #[serde(default)]
+    pub published_at: Option<String>,
 }
 
 impl Release {
@@ -158,6 +160,12 @@ fn fetch_json<T: serde::de::DeserializeOwned>(url: &str) -> Result<T, String> {
 
 /// larp-amd: a release que o autor marca como "Latest" (testes e versoes
 /// retiradas ficam de fora sozinhos) e o zip do pacote completo dela.
+/// Versoes do proprio VILAUNCHER (para a pagina Novidades).
+pub fn fetch_launcher_releases() -> Result<Vec<Release>, String> {
+    let list: Vec<Release> = fetch_json("https://api.github.com/repos/felipeandrade08/vilauncher/releases?per_page=12")?;
+    Ok(list.into_iter().filter(|r| !r.draft).collect())
+}
+
 pub fn fetch_larp_amd() -> Result<(Release, Asset), String> {
     let rel: Release = fetch_json(crate::LARP_AMD_LATEST_API)?;
     let asset = pick_larp_amd(&rel).ok_or_else(|| format!("A release {} do larp-amd não tem o zip do pacote.", rel.tag_name))?;
@@ -354,6 +362,7 @@ mod tests {
                 .iter()
                 .map(|n| Asset { name: n.to_string(), size: 1, browser_download_url: format!("https://x/{n}"), digest: None })
                 .collect(),
+            published_at: None,
         }
     }
 

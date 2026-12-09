@@ -135,7 +135,14 @@ pub struct Live {
     pub ram_full: bool,
     /// Programas que mais usam memoria (lido so quando ela esta cheia).
     pub top: Vec<crate::sysmon::ProcMem>,
+    /// FPS das ultimas medidas (uma a cada 5 s), para o grafico.
+    pub series: Vec<f32>,
+    /// Tempo por quadro das mesmas medidas, em ms.
+    pub frame_ms: Vec<f32>,
 }
+
+/// Quantas medidas o grafico guarda (10 minutos).
+pub const SERIES_KEEP: usize = 120;
 
 /// Acima disto o Windows comeca a usar o disco no lugar da memoria e o jogo engasga.
 pub const RAM_FULL: f64 = 0.90;
@@ -178,6 +185,12 @@ impl Recorder {
             LogSample::Frames { fps, ms, busy, .. } => {
                 self.live.fps = Some(fps);
                 self.live.ms = Some(ms);
+                for (v, x) in [(&mut self.live.series, fps), (&mut self.live.frame_ms, ms)] {
+                    v.push(x);
+                    if v.len() > SERIES_KEEP {
+                        v.remove(0);
+                    }
+                }
                 self.live.busy = busy;
                 // so conta depois dos shaders: antes o jogo esta compilando e o FPS nao diz nada
                 if self.live.shaders_ready && fps > 0.0 {

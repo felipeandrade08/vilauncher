@@ -99,6 +99,7 @@ pub fn plan(rt: &Runtime, game_dir: &Path, s: &Settings, console: Console) -> Pl
             set("LARP_DS_TRIGGERS", "1");
         }
     }
+    extras(&mut env, &mut remove_env, s);
     remove_env.retain(|k| !env.iter().any(|(e, _)| e == k));
     Plan { exe: rt.larp_exe(), args, env, remove_env, clear_larp_env: fork, cwd: rt.root.clone() }
 }
@@ -135,6 +136,78 @@ pub fn spawn(plan: &Plan, launcher_log: &Path) -> std::io::Result<Child> {
         cmd.creation_flags(crate::winutil::CREATE_NO_WINDOW);
     }
     cmd.spawn()
+}
+
+/// As opcoes extras (Controles, Tela, Mods). So entra o que difere do padrao do LarpCity.
+fn extras(env: &mut Vec<(String, String)>, remove_env: &mut Vec<&'static str>, s: &Settings) {
+    use crate::settings::{Prompts, VehicleCenter};
+    let x = &s.extras;
+    let mut put = |k: &str, v: String| {
+        env.retain(|(e, _)| e != k);
+        env.push((k.into(), v));
+    };
+    match x.prompts {
+        Prompts::Auto => {}
+        Prompts::Keys => put("LARP_PROMPTS", "keys".into()),
+        Prompts::Xbox => put("LARP_PROMPTS", "xbox".into()),
+        Prompts::PlayStation => put("LARP_PROMPTS", "playstation".into()),
+    }
+    if x.first_person {
+        put("LARP_FIRST_PERSON", "1".into());
+    }
+    if let Some(c) = x.vehicle_center {
+        put("LARP_VEHICLE_AUTO_CENTER", match c { VehicleCenter::On => "1", VehicleCenter::Auto => "auto", VehicleCenter::Off => "0" }.into());
+    }
+    if s.input == Input::KeyboardMouse {
+        if !x.mouse_direct {
+            put("LARP_MOUSE_CAMERA", "stick".into());
+        }
+        if (x.mouse_sens - 1.0).abs() > 0.01 {
+            put("LARP_MOUSE_CAMERA_SENS", format!("{:.5}", crate::settings::MOUSE_SENS_BASE * x.mouse_sens.clamp(0.2, 4.0)));
+        }
+    }
+    if let Some(c) = x.ds_lightbar.as_deref().filter(|c| !c.is_empty()) {
+        put("LARP_DS_LIGHTBAR", c.into());
+    }
+    if x.ds_trigger_wall {
+        put("LARP_DS_TRIGGER_RUMBLE", "wall".into());
+    }
+    if let Some(h) = x.ds_haptics {
+        put("LARP_DS_HAPTICS", if h { "1" } else { "0" }.into());
+    }
+    if let Some(g) = x.ds_gain_db {
+        put("LARP_HAPTICS_GAIN_DB", format!("{:.1}", g.clamp(-24.0, 24.0)));
+    }
+    if x.hdr {
+        put("LARP_HDR", "1".into());
+        put("LARP_HDR_PAPER_WHITE", x.hdr_paper_white.clamp(80, 500).to_string());
+        if let Some(n) = x.hdr_max_nits {
+            put("LARP_HDR_MAX_NITS", n.clamp(200, 10000).to_string());
+        }
+    }
+    if x.stretch {
+        put("LARP_STRETCH", "1".into());
+    }
+    match x.skip_videos {
+        1 => put("LARP_SKIP_BINK", "1".into()),
+        2 => put("LARP_SKIP_BINK", "all".into()),
+        _ => {}
+    }
+    if !x.load_mods {
+        put("LARP_NO_MODS", "1".into());
+    }
+    if x.trainer {
+        put("LARP_TRAINER", "1".into());
+    }
+    if x.dred && s.flavor == Flavor::LarpCity {
+        put("LARP_D3D12_DRED", "1".into());
+    }
+    // o que o usuario pode ter deixado no Windows e o launcher agora decide
+    for k in ["LARP_PROMPTS", "LARP_FIRST_PERSON", "LARP_MOUSE_CAMERA_SENS", "LARP_DS_LIGHTBAR", "LARP_DS_TRIGGER_RUMBLE", "LARP_HDR", "LARP_STRETCH", "LARP_SKIP_BINK", "LARP_NO_MODS", "LARP_TRAINER"] {
+        if !remove_env.contains(&k) {
+            remove_env.push(k);
+        }
+    }
 }
 
 /// Espera por quadro de um shader novo (a sugestao da documentacao do LarpCity).
@@ -254,6 +327,58 @@ mod tests {
         p.line("INFO larp_gpu::pipeline::make: pipelines: preload done, leaving made=90000 blobs_not_written=0");
         assert!(p.done);
         assert_eq!(p.fraction(), Some(1.0));
+    }
+
+    #[test]
+    fn extras_become_larp_variables() {
+        use crate::settings::{Prompts, VehicleCenter};
+        let rt = Runtime::new("C:/Larp");
+        let mut s = Settings::default();
+        let pl = plan(&rt, Path::new("D:/GTA"), &s, Console::SeriesS);
+        for k in ["LARP_HDR", "LARP_STRETCH", "LARP_SKIP_BINK", "LARP_NO_MODS", "LARP_TRAINER", "LARP_D3D12_DRED", "LARP_FIRST_PERSON", "LARP_MOUSE_CAMERA_SENS"] {
+            assert!(get_in(&pl, k).is_none(), "{k} so quando pedido");
+        }
+        assert_eq!(get_in(&pl, "LARP_VEHICLE_AUTO_CENTER"), Some("0"), "teclado: o padrao de antes continua");
+        assert!(pl.remove_env.contains(&"LARP_HDR"));
+        let x = &mut s.extras;
+        x.prompts = Prompts::PlayStation;
+        x.first_person = true;
+        x.vehicle_center = Some(VehicleCenter::Auto);
+        x.mouse_sens = 2.0;
+        x.mouse_direct = false;
+        x.ds_lightbar = Some("#FF3E8A".into());
+        x.ds_trigger_wall = true;
+        x.ds_haptics = Some(false);
+        x.hdr = true;
+        x.hdr_paper_white = 9999;
+        x.stretch = true;
+        x.skip_videos = 2;
+        x.load_mods = false;
+        x.trainer = true;
+        x.dred = true;
+        let pl = plan(&rt, Path::new("D:/GTA"), &s, Console::SeriesS);
+        let want = [
+            ("LARP_PROMPTS", "playstation"),
+            ("LARP_FIRST_PERSON", "1"),
+            ("LARP_VEHICLE_AUTO_CENTER", "auto"),
+            ("LARP_MOUSE_CAMERA", "stick"),
+            ("LARP_MOUSE_CAMERA_SENS", "0.00300"),
+            ("LARP_DS_LIGHTBAR", "#FF3E8A"),
+            ("LARP_DS_TRIGGER_RUMBLE", "wall"),
+            ("LARP_DS_HAPTICS", "0"),
+            ("LARP_HDR", "1"),
+            ("LARP_HDR_PAPER_WHITE", "500"),
+            ("LARP_STRETCH", "1"),
+            ("LARP_SKIP_BINK", "all"),
+            ("LARP_NO_MODS", "1"),
+            ("LARP_TRAINER", "1"),
+            ("LARP_D3D12_DRED", "1"),
+        ];
+        for (k, v) in want {
+            assert_eq!(get_in(&pl, k), Some(v), "{k}");
+            assert_eq!(pl.env.iter().filter(|(e, _)| e == k).count(), 1, "{k} uma vez so");
+            assert!(!pl.remove_env.contains(&k), "{k} nao pode ser removida depois de definida");
+        }
     }
 
     fn get_in<'a>(pl: &'a Plan, k: &str) -> Option<&'a str> {
