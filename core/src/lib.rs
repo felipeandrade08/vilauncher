@@ -81,6 +81,33 @@ impl Runtime {
 
 /// Le as ultimas `max_lines` linhas de um arquivo de texto (log), sem carregar
 /// arquivos enormes inteiros.
+/// Tira as cores de terminal (`ESC[...m`) que o larp escreve no log.
+pub fn strip_ansi(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut it = s.chars().peekable();
+    while let Some(c) = it.next() {
+        if c == '\u{1b}' && it.peek() == Some(&'[') {
+            it.next();
+            for n in it.by_ref() {
+                if n.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// No fim do log, a parte que explica um crash: do "unhandled exception" em
+/// diante (o que vem depois e o envio do relatorio, que nao ajuda ninguem).
+pub fn crash_excerpt(lines: &[String]) -> Option<Vec<String>> {
+    let at = lines.iter().rposition(|l| l.contains("unhandled exception"))?;
+    let start = lines[..at].iter().rposition(|l| l.contains(" fps, ")).map_or(at, |i| i.max(at.saturating_sub(12)));
+    Some(lines[start..lines.len().min(at + 16)].to_vec())
+}
+
 pub fn tail_lines(path: &Path, max_lines: usize) -> Option<Vec<String>> {
     use std::io::{Read, Seek, SeekFrom};
     let mut f = std::fs::File::open(path).ok()?;
@@ -90,7 +117,7 @@ pub fn tail_lines(path: &Path, max_lines: usize) -> Option<Vec<String>> {
     let mut buf = Vec::new();
     f.read_to_end(&mut buf).ok()?;
     let text = String::from_utf8_lossy(&buf);
-    let mut lines: Vec<String> = text.lines().map(|l| l.trim_end().to_string()).collect();
+    let mut lines: Vec<String> = text.lines().map(|l| strip_ansi(l).trim_end().to_string()).collect();
     if start > 0 && !lines.is_empty() {
         lines.remove(0); // linha cortada no meio
     }
@@ -134,5 +161,23 @@ mod tests {
         std::fs::write(&p, text).unwrap();
         let t = tail_lines(&p, 3).unwrap();
         assert_eq!(t, vec!["linha 97", "linha 98", "linha 99"]);
+    }
+}
+
+#[cfg(test)]
+mod log_text_tests {
+    use super::*;
+    #[test]
+    fn ansi_and_crash_excerpt() {
+        assert_eq!(strip_ansi("\u{1b}[2m2026\u{1b}[0m \u{1b}[32m INFO\u{1b}[0m x"), "2026  INFO x");
+        let mut lines: Vec<String> = (0..20).map(|i| format!("linha {i}")).collect();
+        lines.push("18.0 fps, 55.7 ms/frame".into());
+        lines.push("larp: unhandled exception 0xc0000005 at x".into());
+        lines.extend((0..40).map(|i| format!("BacktraceBreakpad {i}")));
+        let ex = crash_excerpt(&lines).unwrap();
+        assert_eq!(ex[0], "18.0 fps, 55.7 ms/frame");
+        assert!(ex[1].contains("unhandled exception"));
+        assert_eq!(ex.len(), 17);
+        assert!(crash_excerpt(&lines[..10]).is_none());
     }
 }

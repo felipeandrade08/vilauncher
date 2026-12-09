@@ -240,11 +240,11 @@ impl App {
 
     /// Onde o larp escreve o log de cada sessao: o LarpCity grava logs\play.log;
     /// no larp-amd o log e a saida do proprio larp.exe (que o launcher guarda).
-    fn session_log(&self, rt: &Runtime, launcher_log: &Path) -> PathBuf {
-        match self.s.flavor {
-            Flavor::LarpCity => rt.play_log(),
-            Flavor::LarpAmd => launcher_log.to_path_buf(),
-        }
+    /// Onde a sessao do jogo escreve. O larp.exe so escreve na saida de console;
+    /// o `logs\play.log` e o atalho do LarpCity que cria. Aberto pelo launcher,
+    /// tudo vai para o `vilauncher-ultimo.log`.
+    fn session_log(&self, _rt: &Runtime, launcher_log: &Path) -> PathBuf {
+        launcher_log.to_path_buf()
     }
 
     fn refresh_backups(&mut self) {
@@ -506,8 +506,8 @@ impl App {
                 finished = Some((code, g.started.elapsed(), g.launcher_log.clone(), g.started_wall));
             } else if !g.shaders_ready && g.last_poll.elapsed() > Duration::from_secs(1) {
                 g.last_poll = Instant::now();
-                if let Some(rt) = &self.rt {
-                    let pl = if self.s.flavor == Flavor::LarpAmd { g.launcher_log.clone() } else { rt.play_log() };
+                if self.rt.is_some() {
+                    let pl = g.launcher_log.clone();
                     if g.fresh(&pl) && tail_lines(&pl, 400).is_some_and(|l| l.iter().any(|x| x.contains(launch::SHADERS_READY))) {
                         g.shaders_ready = true;
                     }
@@ -536,8 +536,12 @@ impl App {
                 None => self.toast("Jogo encerrado.", MUTED),
                 Some(c) => {
                     let mut log = play.as_deref().and_then(|p| tail_lines(p, 60)).unwrap_or_default();
-                    if log.is_empty() || ran < Duration::from_secs(8) {
-                        log.extend(tail_lines(&launcher_log, 40).unwrap_or_default());
+                    let launcher_tail = tail_lines(&launcher_log, 400).unwrap_or_default();
+                    if let Some(ex) = vilauncher_core::crash_excerpt(&launcher_tail) {
+                        log.extend(ex);
+                    } else if log.is_empty() || ran < Duration::from_secs(8) {
+                        let n = launcher_tail.len();
+                        log.extend(launcher_tail.into_iter().skip(n.saturating_sub(40)));
                     }
                     let crash = crashes.as_deref().and_then(|p| tail_lines(p, 30)).unwrap_or_default();
                     let d = diagnose::diagnose(c, &log, &crash, self.heap_mb(), self.nvidia());

@@ -88,15 +88,21 @@ impl LogTail {
         Self { path, pos, rest: String::new(), head }
     }
 
+    /// Le desde o comeco: para o log que acabou de ser criado para esta sessao.
+    pub fn from_start(path: impl Into<PathBuf>) -> Self {
+        Self { path: path.into(), pos: 0, rest: String::new(), head: Vec::new() }
+    }
+
     pub fn read(&mut self) -> Vec<LogSample> {
         let Ok(mut f) = std::fs::File::open(&self.path) else { return Vec::new() };
         let len = f.metadata().map(|m| m.len()).unwrap_or(0);
-        if self.pos > 0 && (len < self.pos || file_head(&self.path) != self.head) {
-            // arquivo recriado: o larp comeca um play.log novo a cada sessao
+        let head = file_head(&self.path);
+        // o comeco de um arquivo que so cresce continua igual: se mudou, e outro arquivo
+        if self.pos > 0 && (len < self.pos || !head.starts_with(&self.head)) {
             self.pos = 0;
             self.rest.clear();
-            self.head.clear();
         }
+        self.head = head;
         if len == self.pos || f.seek(SeekFrom::Start(self.pos)).is_err() {
             return Vec::new();
         }
@@ -392,6 +398,22 @@ mod tests {
         // larp recria o arquivo numa sessao nova
         std::fs::write(&p, "pipelines: every queued one is made\n").unwrap();
         assert_eq!(t.read(), vec![LogSample::ShadersReady]);
+
+        // log que nasce vazio e cresce: nada e lido duas vezes
+        let q = dir.path().join("vilauncher-ultimo.log");
+        std::fs::write(&q, "").unwrap();
+        let mut t = LogTail::from_start(&q);
+        assert!(t.read().is_empty());
+        let mut f = std::fs::OpenOptions::new().append(true).open(&q).unwrap();
+        writeln!(f, "build          Xbox Series master").unwrap();
+        writeln!(f, "{FRAMES}").unwrap();
+        assert_eq!(t.read().len(), 1);
+        for _ in 0..5 {
+            writeln!(f, "{}", "x".repeat(120)).unwrap();
+        }
+        writeln!(f, "pipelines: every queued one is made, the title gets its input").unwrap();
+        assert_eq!(t.read(), vec![LogSample::ShadersReady]);
+        assert!(t.read().is_empty());
         // arquivo novo ja maior que o antigo na primeira leitura: comeco diferente
         std::fs::write(&p, format!("{FRAMES}\n")).unwrap();
         let mut t = LogTail::new(&p);

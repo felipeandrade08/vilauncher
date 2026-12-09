@@ -97,16 +97,17 @@ pub fn diagnose(code: i32, play_log: &[String], crashes_log: &[String], heap_mb:
             }
         }
         -1073740791 => gpu_memory(code),
-        -1073741819 => d(
-            "Acesso inválido à memória",
-            "O jogo tentou ler um endereço que não podia.",
-            &[
+        -1073741819 => {
+            let mut steps = vec![
+                "Se aconteceu logo depois de mudar o upscaler ou a geração de quadros com o jogo aberto: mude essas opções com o jogo fechado, em Ajustes → Gráficos.",
                 "Atualize o LarpCity na aba Atualizações.",
-                "Placa AMD RX 9000: use o canal AMD e limpe o cache de shaders.",
-                "Se acontecer sempre no mesmo lugar, mande o play.log e o crashes.log no GitHub do LarpCity.",
-            ],
-            None,
-        ),
+            ];
+            if !nvidia {
+                steps.push("Placa AMD RX 9000: use o canal AMD e limpe o cache de shaders.");
+            }
+            steps.push("Se acontecer sempre no mesmo lugar, mande o vilauncher-ultimo.log no GitHub do LarpCity.");
+            d("Acesso inválido à memória", "O jogo tentou ler um endereço que não podia.", &steps, None)
+        }
         -2147483645 => d(
             "O jogo parou numa verificação interna",
             "Normalmente é cópia do jogo incompleta ou uma resolução personalizada no settings.ini.",

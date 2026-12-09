@@ -286,7 +286,7 @@ impl PerfWatch {
         let stop = Arc::new(AtomicBool::new(false));
         let (rec2, stop2, ctx2, gpu2) = (rec.clone(), stop.clone(), ctx.clone(), gpu.clone());
         std::thread::spawn(move || {
-            let mut tail = vilauncher_core::perf::LogTail::new(play_log);
+            let mut tail = vilauncher_core::perf::LogTail::from_start(play_log);
             let mut mon = vilauncher_core::sysmon::Monitor::new(Some(&gpu2));
             let mut last = Instant::now();
             mon.sample(); // base do processador

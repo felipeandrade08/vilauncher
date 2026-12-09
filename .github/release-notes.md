@@ -1,9 +1,14 @@
 ## O que mudou
 
-**Aviso quando o driver da placa de vídeo muda**
-- O LarpCity guarda os shaders compilados separados por versão do driver. Quando o driver muda (atualização, ou um programa como Driver Booster ou o Windows Update trocando sozinho), o jogo compila tudo de novo, o que leva de 10 a 30 minutos.
-- Agora, ao apertar JOGAR, o launcher compara o driver de agora com o que está no cache e avisa antes de abrir: mostra as duas versões (ex.: 621.24 → 621.47), explica por que vai compilar e como evitar que aconteça de novo.
-- Funciona para NVIDIA e AMD, sem configurar nada.
+**Painel ao vivo funcionando com o LarpCity**
+- O painel lia o `logs\play.log`, mas esse arquivo só existe quando o jogo é aberto pelo atalho do próprio LarpCity. Aberto pelo VILAUNCHER, o jogo escreve no `vilauncher-ultimo.log`. Agora o launcher lê esse arquivo: o FPS ao vivo, o aviso de "Shaders prontos" e o histórico de desempenho voltam a funcionar.
+- O leitor de log não relê mais o arquivo do começo enquanto ele cresce.
+
+**Tela de crash mais útil**
+- Mostra o trecho do log onde o jogo caiu, e não o envio do relatório que vem depois.
+- Sem os códigos de cor de terminal no meio do texto.
+- A dica sobre placas AMD RX 9000 só aparece para quem tem placa AMD.
+- Nova dica: se o jogo caiu logo depois de trocar o upscaler ou a geração de quadros com ele aberto, troque essas opções com o jogo fechado.
 
 ## Como usar
 
